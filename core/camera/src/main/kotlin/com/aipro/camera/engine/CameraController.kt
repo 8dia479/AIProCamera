@@ -766,7 +766,7 @@ class CameraController(context: Context) {
         repeatingRequest = request
         @Suppress("DEPRECATION")
         activeSession.setRepeatingRequest(request, repeatingCallback, handler)
-        AiproLog.i(TAG, "record repeating request accepted; targets=${request.targets.size}")
+        AiproLog.i(TAG, "record repeating request accepted; recorderSurfaceInSession=true")
     }
 
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
