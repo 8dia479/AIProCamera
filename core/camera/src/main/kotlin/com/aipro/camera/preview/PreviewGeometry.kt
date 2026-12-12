@@ -19,7 +19,7 @@ data class PreviewGeometry(
     /** Size of the buffer after rotation is applied. */
     val rotatedWidth: Int,
     val rotatedHeight: Int,
-    /** Physical CameraCharacteristics.SENSOR_ORIENTATION; TextureView handles this part. */
+    /** Physical CameraCharacteristics.SENSOR_ORIENTATION used to derive rotationDegrees. */
     val sensorOrientationDegrees: Int = 0,
 ) {
     val aspectRatio: Float
