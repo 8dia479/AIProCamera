@@ -90,19 +90,19 @@ object PreviewMath {
         }
 
         val radians = Math.toRadians(rotationDegrees.toDouble())
-        val cos = cos(radians).toFloat()
-        val sin = sin(radians).toFloat()
-        val rotatedWidth = bufferWidth * abs(cos) + bufferHeight * abs(sin)
-        val rotatedHeight = bufferWidth * abs(sin) + bufferHeight * abs(cos)
+        val cosine = cos(radians).toFloat()
+        val sine = sin(radians).toFloat()
+        val rotatedWidth = bufferWidth * abs(cosine) + bufferHeight * abs(sine)
+        val rotatedHeight = bufferWidth * abs(sine) + bufferHeight * abs(cosine)
         if (rotatedWidth <= 0f || rotatedHeight <= 0f) {
             return floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
         }
 
         val uniformScale = maxOf(viewWidth / rotatedWidth, viewHeight / rotatedHeight)
-        val a = uniformScale * cos
-        val b = -uniformScale * sin
-        val c = uniformScale * sin
-        val d = uniformScale * cos
+        val a = uniformScale * cosine
+        val b = -uniformScale * sine
+        val c = uniformScale * sine
+        val d = uniformScale * cosine
         val translateX = viewWidth / 2f - a * bufferWidth / 2f - b * bufferHeight / 2f
         val translateY = viewHeight / 2f - c * bufferWidth / 2f - d * bufferHeight / 2f
 
