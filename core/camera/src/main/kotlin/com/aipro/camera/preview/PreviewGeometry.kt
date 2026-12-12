@@ -46,12 +46,16 @@ object PreviewTransform {
         displayRotationDegrees: Int,
         facingFront: Boolean,
     ): PreviewGeometry {
-        // Android Camera2 relative rotation:
-        // rotation = sensorOrientation - displayRotation * sign
-        // sign = +1 for front cameras and -1 for rear cameras. Display#getRotation() already
-        // reports counter-clockwise degrees, so use it directly here.
-        val sign = if (facingFront) 1 else -1
-        val rotation = ((sensorOrientation - displayRotationDegrees * sign) % 360 + 360) % 360
+        // Camera2 sensor-to-display rotation. Rear cameras subtract the display rotation;
+        // front cameras add it because their sensor is mounted in the opposite direction.
+        // Display#getRotation() is already expressed in counter-clockwise quarter turns.
+        val sensor = ((sensorOrientation % 360) + 360) % 360
+        val display = ((displayRotationDegrees % 360) + 360) % 360
+        val rotation = if (facingFront) {
+            (sensor + display) % 360
+        } else {
+            ((sensor - display) % 360 + 360) % 360
+        }
         val swapped = rotation == 90 || rotation == 270
         val rotatedWidth = if (swapped) bufferHeight else bufferWidth
         val rotatedHeight = if (swapped) bufferWidth else bufferHeight
