@@ -32,9 +32,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Camera2 preview in a ratio-correct viewport.
  *
- * TextureView compensates for the physical camera-sensor orientation itself. The app must reverse
- * TextureView's default non-uniform fit, apply a uniform cover scale, and compensate for display
- * rotation. Resizing and rotating the View itself caused the portrait/landscape distortion.
+ * TextureView does not provide the camera app's complete sensor-to-display transform. The app
+ * cancels the default non-uniform buffer fit, then applies the relative sensor/display rotation
+ * with a uniform cover scale. Resizing and rotating the View itself caused distortion.
  */
 @Composable
 fun CameraPreview(
