@@ -412,8 +412,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             runCatching { horizonController.stop() }
                 .onFailure { AiproLog.e("ViewModel", "horizon lock stop failed", it) }
-            controller.setHorizonRoll(0f)
+            // Disable the state before clearing the engine value so any final in-flight sensor
+            // callback also observes the disabled flag and writes zero.
             _ui.update { it.copy(horizonLock = false, horizonStatus = "꺼짐", horizonRollDegrees = 0f) }
+            controller.setHorizonRoll(0f)
         }
     }
 
