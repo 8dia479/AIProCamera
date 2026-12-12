@@ -19,7 +19,7 @@ data class PreviewGeometry(
     /** Size of the buffer after rotation is applied. */
     val rotatedWidth: Int,
     val rotatedHeight: Int,
-    /** Physical CameraCharacteristics.SENSOR_ORIENTATION used to derive rotationDegrees. */
+    /** Physical CameraCharacteristics.SENSOR_ORIENTATION; TextureView handles this part. */
     val sensorOrientationDegrees: Int = 0,
 ) {
     val aspectRatio: Float
@@ -46,16 +46,9 @@ object PreviewTransform {
         displayRotationDegrees: Int,
         facingFront: Boolean,
     ): PreviewGeometry {
-        // Camera2 sensor-to-display rotation. Rear cameras subtract the display rotation;
-        // front cameras add it because their sensor is mounted in the opposite direction.
-        // Display#getRotation() is already expressed in counter-clockwise quarter turns.
-        val sensor = ((sensorOrientation % 360) + 360) % 360
-        val display = ((displayRotationDegrees % 360) + 360) % 360
-        val rotation = if (facingFront) {
-            (sensor + display) % 360
-        } else {
-            ((sensor - display) % 360 + 360) % 360
-        }
+        // Android Camera2 relative rotation. Display#getRotation() is counter-clockwise.
+        val sign = if (facingFront) 1 else -1
+        val rotation = ((sensorOrientation - displayRotationDegrees * sign) % 360 + 360) % 360
         val swapped = rotation == 90 || rotation == 270
         val rotatedWidth = if (swapped) bufferHeight else bufferWidth
         val rotatedHeight = if (swapped) bufferWidth else bufferHeight
