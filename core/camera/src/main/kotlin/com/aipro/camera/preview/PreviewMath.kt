@@ -65,61 +65,6 @@ object PreviewMath {
     }
 
     /**
-     * Matrix values for TextureView.setTransform().
-     *
-     * TextureView first maps the camera buffer non-uniformly to the view bounds. The returned matrix
-     * cancels that default mapping, then applies one uniform center-crop scale and the sensor-to-view
-     * rotation. This prevents the buffer from being stretched when the display changes orientation.
-     *
-     * The returned 3x3 values are row-major in Android Matrix.setValues() order.
-     */
-    fun textureViewTransformValues(
-        bufferWidth: Float,
-        bufferHeight: Float,
-        viewWidth: Float,
-        viewHeight: Float,
-        rotationDegrees: Float,
-    ): FloatArray {
-        if (
-            bufferWidth <= 0f || bufferHeight <= 0f ||
-            viewWidth <= 0f || viewHeight <= 0f ||
-            !bufferWidth.isFinite() || !bufferHeight.isFinite() ||
-            !viewWidth.isFinite() || !viewHeight.isFinite()
-        ) {
-            return floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-        }
-
-        val radians = Math.toRadians(rotationDegrees.toDouble())
-        val cosine = cos(radians).toFloat()
-        val sine = sin(radians).toFloat()
-        val rotatedWidth = bufferWidth * abs(cosine) + bufferHeight * abs(sine)
-        val rotatedHeight = bufferWidth * abs(sine) + bufferHeight * abs(cosine)
-        if (rotatedWidth <= 0f || rotatedHeight <= 0f) {
-            return floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-        }
-
-        val uniformScale = maxOf(viewWidth / rotatedWidth, viewHeight / rotatedHeight)
-        val a = uniformScale * cosine
-        val b = -uniformScale * sine
-        val c = uniformScale * sine
-        val d = uniformScale * cosine
-        val translateX = viewWidth / 2f - a * bufferWidth / 2f - b * bufferHeight / 2f
-        val translateY = viewHeight / 2f - c * bufferWidth / 2f - d * bufferHeight / 2f
-
-        // M = desiredBufferToView * inverse(defaultBufferToView).
-        // This undoes TextureView's independent X/Y scaling before our uniform rotation/scale.
-        return floatArrayOf(
-            a * bufferWidth / viewWidth,
-            b * bufferHeight / viewHeight,
-            translateX,
-            c * bufferWidth / viewWidth,
-            d * bufferHeight / viewHeight,
-            translateY,
-            0f, 0f, 1f,
-        )
-    }
-
-    /**
      * Preview cover scale used while horizon lock is active. [rollDegrees] is intentionally ignored:
      * rotating the horizon rotates the image inside a fixed framing window but never zooms it.
      */
