@@ -19,6 +19,26 @@ class PreviewMathTest {
     }
 
     @Test
+    fun `texture transform removes nonuniform TextureView scaling before a uniform rotation`() {
+        val viewWidth = 1080f
+        val viewHeight = 2400f
+        val bufferWidth = 4000f
+        val bufferHeight = 3000f
+        val matrix = PreviewMath.textureViewTransformValues(
+            bufferWidth, bufferHeight, viewWidth, viewHeight, 90f,
+        )
+
+        // Compose the returned matrix with TextureView's default buffer-to-view stretch.
+        // The result must be a uniform 0.6x clockwise rotation, not independent X/Y scaling.
+        val defaultScaleX = viewWidth / bufferWidth
+        val defaultScaleY = viewHeight / bufferHeight
+        assertEquals(0f, matrix[0] * defaultScaleX, 1e-4f)
+        assertEquals(-0.6f, matrix[1] * defaultScaleY, 1e-4f)
+        assertEquals(0.6f, matrix[3] * defaultScaleX, 1e-4f)
+        assertEquals(0f, matrix[4] * defaultScaleY, 1e-4f)
+    }
+
+    @Test
     fun `no rotation keeps the plain cover scale`() {
         // 4:3 buffer in a square view: the height term (3000 -> 1000) is the binding one.
         assertEquals(1f / 3f, PreviewMath.coverScale(4000f, 3000f, 1000f, 1000f, 0f), 1e-4f)
