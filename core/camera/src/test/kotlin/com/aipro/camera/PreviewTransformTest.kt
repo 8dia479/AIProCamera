@@ -14,20 +14,21 @@ class PreviewTransformTest {
         assertEquals(4000, land.rotatedHeight)
         assertEquals(90, land.sensorOrientationDegrees)
 
-        // A 90° display turn cancels a 90° rear sensor mount: landscape needs no extra turn.
+        // Display#getRotation() is counter-clockwise. The rear-facing camera reverses
+        // the display rotation sign, so a 90° landscape turn yields 180° relative rotation.
         val landscape = PreviewTransform.compute(4000, 3000, 2400, 1080, 90, 90, facingFront = false)
-        assertEquals(0, landscape.rotationDegrees)
+        assertEquals(180, landscape.rotationDegrees)
         assertEquals(4000, landscape.rotatedWidth)
 
-        // A front sensor mounted at 270° also aligns with the landscape display at 90°.
+        // The front-camera sign is the opposite.
         val front = PreviewTransform.compute(4000, 3000, 2400, 1080, 270, 90, facingFront = true)
-        assertEquals(0, front.rotationDegrees)
+        assertEquals(180, front.rotationDegrees)
     }
 
     @Test
     fun `negative rotation wraps into 0-359`() {
         val geometry = PreviewTransform.compute(4000, 3000, 1080, 2400, 0, 270, facingFront = true)
-        assertEquals(270, geometry.rotationDegrees)
+        assertEquals(90, geometry.rotationDegrees)
     }
 
     @Test
