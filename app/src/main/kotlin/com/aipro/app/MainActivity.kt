@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.hardware.display.DisplayManager
 import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,6 +21,21 @@ import com.aipro.app.ui.CameraScreen
 class MainActivity : ComponentActivity() {
 
     private val viewModel: CameraViewModel by viewModels()
+    private val displayManager by lazy {
+        getSystemService(DISPLAY_SERVICE) as DisplayManager
+    }
+    private val displayHandler = Handler(Looper.getMainLooper())
+    private var lastDisplayRotation = -1
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            val ownDisplayId = display?.displayId ?: return
+            if (displayId == ownDisplayId) syncDisplayRotation()
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // The update notification needs POST_NOTIFICATIONS on Android 13+; retry once the user has
@@ -48,11 +66,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        displayManager.registerDisplayListener(displayListener, displayHandler)
+        syncDisplayRotation()
+    }
+
+    override fun onStop() {
+        displayManager.unregisterDisplayListener(displayListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        // Display rotation drives both the preview geometry and the JPEG orientation tag,
-        // so it is pushed to the engine on every resume and rotation.
-        viewModel.setDisplayRotation(currentRotationDegrees())
+        syncDisplayRotation()
     }
 
     private fun requestPermissionsIfNeeded() {
@@ -74,13 +101,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        viewModel.setDisplayRotation(currentRotationDegrees())
+        syncDisplayRotation()
     }
 
-    private fun currentRotationDegrees(): Int = when (display?.rotation ?: Surface.ROTATION_0) {
-        Surface.ROTATION_90 -> 90
-        Surface.ROTATION_180 -> 180
-        Surface.ROTATION_270 -> 270
-        else -> 0
+    /**
+     * Configuration changes are not delivered for every 180-degree display turn. Listen directly
+     * to display changes as well so preview geometry and JPEG orientation never keep a stale angle.
+     */
+    private fun syncDisplayRotation() {
+        val rotation = display?.rotation ?: Surface.ROTATION_0
+        if (rotation == lastDisplayRotation) return
+        lastDisplayRotation = rotation
+        val degrees = when (rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        viewModel.setDisplayRotation(degrees)
     }
 }
