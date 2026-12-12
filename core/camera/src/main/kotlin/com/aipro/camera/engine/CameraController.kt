@@ -840,11 +840,13 @@ class CameraController(context: Context) {
         drainPendingFrames(jpegReader)
         _state.value = EngineState.Capturing(cameraId ?: "")
         val deferred = CompletableDeferred<Result<StillMeta>>()
-        val stillPlan = RatioSizing.plan(
-            caps.jpegSizes.ifEmpty { caps.yuvSizes },
-            stillAspect,
-            maxPixels = MAX_STILL_PIXELS,
-        )
+        // Base the crop decision on the actual ImageReader output dimensions, not a separately
+        // selected capability size. The reader may have been realigned to the preview stream;
+        // using a different advertised size here could send an already-correct JPEG through an
+        // unnecessary bitmap rotation/re-encode.
+        val actualJpegSize = jpegReader?.let { SizeInfo(it.width, it.height) }
+            ?: SizeInfo(stillSize.width, stillSize.height)
+        val actualCrop = RatioSizing.centeredCrop(actualJpegSize, stillAspect.ratio)
         val jpegOrientation = PreviewTransform.jpegOrientation(
             caps.sensorOrientation,
             currentDisplayRotationDegrees(),
@@ -854,7 +856,7 @@ class CameraController(context: Context) {
             target = imageTarget,
             rawTarget = rawTarget,
             deferred = deferred,
-            crop = stillPlan?.cropRect,
+            crop = actualCrop,
             orientationDegrees = jpegOrientation,
             horizonRollDegrees = normalizeRoll(horizonRollDegrees),
         )
