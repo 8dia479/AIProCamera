@@ -229,15 +229,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             horizonController.rollDegrees.collect { roll ->
                 // The preview matrix (TextureView.setTransform) applies the leveling, so the GL tone
                 // chain must NOT rotate as well or the frame would be leveled twice.
-                controller.setHorizonRoll(roll)
+                // The sensor flow may still emit while the feature is disabled (for example,
+                // during start/stop transitions). Never pass raw device roll into still capture
+                // unless the user explicitly enabled horizon lock.
+                val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
+                controller.setHorizonRoll(if (lockEnabled) roll else 0f)
+
                 val now = System.nanoTime()
                 if (now - lastUiUpdateNanos > 200_000_000L) {
                     lastUiUpdateNanos = now
                     _ui.update {
-                        it.copy(
-                            horizonRollDegrees = roll,
-                            horizonStatus = horizonController.statusLabel(),
-                        )
+                        if (it.horizonLock && horizonController.isSupported) {
+                            it.copy(
+                                horizonRollDegrees = roll,
+                                horizonStatus = horizonController.statusLabel(),
+                            )
+                        } else {
+                            it.copy(horizonRollDegrees = 0f, horizonStatus = "꺼짐")
+                        }
                     }
                 }
             }
