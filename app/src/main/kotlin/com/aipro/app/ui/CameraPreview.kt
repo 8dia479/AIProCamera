@@ -32,9 +32,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Camera2 preview in a ratio-correct viewport.
  *
- * TextureView does not provide the camera app's complete sensor-to-display transform. The app
- * cancels the default non-uniform buffer fit, then applies the relative sensor/display rotation
- * with a uniform cover scale. Resizing and rotating the View itself caused distortion.
+ * TextureView compensates for the physical camera-sensor orientation itself. The app must reverse
+ * TextureView's default non-uniform fit, apply a uniform cover scale, and compensate for display
+ * rotation. Resizing and rotating the View itself caused the portrait/landscape distortion.
  */
 @Composable
 fun CameraPreview(
@@ -143,8 +143,9 @@ internal class TransformApplier {
 }
 
 /**
- * Reverses TextureView's default independent X/Y scaling, then applies the complete
- * sensor-to-display rotation and one uniform center-crop scale.
+ * Reverses TextureView's default independent X/Y scaling before applying one uniform cover scale.
+ * The matrix uses the Camera2 relative rotation only to decide whether the preview axes are swapped.
+ * It does not rotate by SENSOR_ORIENTATION a second time: TextureView already handles that.
  */
 internal fun applyViewTransform(
     view: TextureView,
@@ -164,17 +165,47 @@ internal fun applyViewTransform(
     ) return
 
     val correction = offset ?: 0
-    // geometry.rotationDegrees already contains the sensor-to-display rotation. Do not apply
-    // displayRotationDegrees a second time; doing so double-rotated landscape previews.
     val relativeRotation = ((geometry.rotationDegrees + correction) % 360 + 360) % 360
-    val values = PreviewMath.textureViewTransformValues(
-        bufferWidth = bufferWidth,
-        bufferHeight = bufferHeight,
-        viewWidth = viewWidth,
-        viewHeight = viewHeight,
-        rotationDegrees = relativeRotation.toFloat(),
-    )
-    val matrix = Matrix().apply { setValues(values) }
+    val isRotationRequired = relativeRotation % 180 != 0
+    val sensorOrientation = ((geometry.sensorOrientationDegrees % 360) + 360) % 360
+
+    // These factors undo the non-uniform fit TextureView applied when mapping the camera buffer
+    // into the viewport. This is the Android Camera2 resizable-preview scaling algorithm.
+    val scaleX: Float
+    val scaleY: Float
+    if (sensorOrientation == 0) {
+        scaleX = if (!isRotationRequired) viewWidth / bufferHeight else viewWidth / bufferWidth
+        scaleY = if (!isRotationRequired) viewHeight / bufferWidth else viewHeight / bufferHeight
+    } else {
+        scaleX = if (isRotationRequired) viewWidth / bufferHeight else viewWidth / bufferWidth
+        scaleY = if (isRotationRequired) viewHeight / bufferWidth else viewHeight / bufferHeight
+    }
+    if (
+        scaleX <= 0f || scaleY <= 0f ||
+        !scaleX.isFinite() || !scaleY.isFinite()
+    ) return
+
+    val uniformCover = maxOf(scaleX, scaleY)
+    val centerX = viewWidth / 2f
+    val centerY = viewHeight / 2f
+    val matrix = Matrix()
+    if (isRotationRequired) {
+        matrix.setScale(
+            (1f / scaleX) * uniformCover,
+            (1f / scaleY) * uniformCover,
+            centerX,
+            centerY,
+        )
+    } else {
+        matrix.setScale(
+            (viewHeight / viewWidth / scaleY) * uniformCover,
+            (viewWidth / viewHeight / scaleX) * uniformCover,
+            centerX,
+            centerY,
+        )
+    }
+    // Display#getRotation is counter-clockwise. Manual correction is an extra clockwise turn.
+    matrix.postRotate((-displayRotationDegrees + correction).toFloat(), centerX, centerY)
     view.setTransform(matrix)
 
     // Keep the base sensor/display transform inside the texture matrix. View properties are reserved
@@ -184,8 +215,9 @@ internal fun applyViewTransform(
     view.scaleY = 1f
 
     val signature = "buf=${bufferWidth.toInt()}x${bufferHeight.toInt()} " +
-        "view=${viewWidth.toInt()}x${viewHeight.toInt()} " +
-        "correction=${correction} display=${displayRotationDegrees} relative=${relativeRotation}"
+        "view=${viewWidth.toInt()}x${viewHeight.toInt()} sensor=${sensorOrientation} " +
+        "correction=${correction} display=${displayRotationDegrees} relative=${relativeRotation} " +
+        "cover=${"%.2f".format(uniformCover)}"
     if (signature != lastLoggedSignature) {
         lastLoggedSignature = signature
         android.util.Log.i("AIProPreview", signature)
