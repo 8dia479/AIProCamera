@@ -1835,7 +1835,7 @@ class CameraController(context: Context) {
 
                 // Copy only at a low rate; inference runs on the app's dedicated worker, not
                 // the Camera2 callback thread. The Image plane becomes invalid after close().
-                if (horizonAiEnabled && timestamp > 0L && timestamp - lastAiHorizonFrameNanos >= 200_000_000L) {
+                if (horizonAiEnabled && horizonLockEnabled && timestamp > 0L && timestamp - lastAiHorizonFrameNanos >= 200_000_000L) {
                     val callback = onHorizonLumaFrame
                     if (callback != null) {
                         lastAiHorizonFrameNanos = timestamp
