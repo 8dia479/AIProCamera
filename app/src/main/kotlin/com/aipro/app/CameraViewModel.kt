@@ -945,6 +945,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             model.outputShape[3] >= 3
     }
 
+    fun isVideoDeblurReady(): Boolean {
+        val model = modelManager.modelFor(ModelTask.DEBLUR) ?: return false
+        return model.inputShape.size >= 4 &&
+            model.outputShape.size >= 4 &&
+            model.inputShape[1] > 0 && model.inputShape[2] > 0 &&
+            model.inputShape[3] in 3..4 &&
+            model.outputShape[1] > 0 && model.outputShape[2] > 0 &&
+            model.outputShape[3] >= 3
+    }
+
     fun isVideoUpscaleReady(): Boolean {
         val model = modelManager.modelFor(ModelTask.SUPER_RESOLUTION) ?: return false
         if (model.inputShape.size < 4 || model.outputShape.size < 4) return false
@@ -958,6 +968,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         videoTone: VideoTone? = null,
         slowMotionSpeed: Float = 1.0f,
         aiUpscale2x: Boolean = false,
+        aiDeblur: Boolean = false,
     ) {
         when (item.type) {
             GalleryMediaType.PHOTO -> {
@@ -1000,6 +1011,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(message = "현재 AI 동영상 업스케일과 AI 슬로모션은 각각 별도 작업으로 실행해줘.") }
                     return
                 }
+                if (aiDeblur && !isVideoDeblurReady()) {
+                    _ui.update { it.copy(message = "동영상 DEBLUR 모델이 없어. AI 처리에서 호환되는 단일 입력 DEBLUR 모델을 설치해.") }
+                    return
+                }
+                if (aiDeblur && item.width.toLong() * item.height > 2_073_600L) {
+                    _ui.update { it.copy(message = "AI 동영상 뭉개짐 보정은 FHD 이하 영상에서만 지원해.") }
+                    return
+                }
                 if (videoScheduler.isHdrSource(item.uri)) {
                     _ui.update { it.copy(message = "HDR10/HLG 영상 감지 · 현재 SDR 후처리 경로는 건너뛰고 HDR 원본을 보존했어.") }
                     return
@@ -1011,6 +1030,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     tone = videoTone ?: VideoPostProcessor.toneFor(_ui.value.purpose.name, false),
                     slowMotionSpeed = slowMotionSpeed,
                     aiUpscale2x = aiUpscale2x,
+                    aiDeblur = aiDeblur,
                 )
                 refreshVideoJobs()
                 _ui.update { it.copy(message = "동영상 색상·선명도 후처리 대기열에 추가됨 · 원본 보존") }
