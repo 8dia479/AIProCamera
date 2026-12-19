@@ -726,7 +726,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val model = modelManager.modelFor(ModelTask.OBJECT_REMOVAL) ?: return false
         return model.inputShapes.size == 2 &&
             model.inputShapes[0].size >= 4 &&
+            model.inputShapes[0][3] == 3 &&
             model.inputShapes[1].size >= 4 &&
+            model.inputShapes[1][3] == 1 &&
             model.outputShape.getOrNull(3)?.let { it >= 3 } == true
     }
 
