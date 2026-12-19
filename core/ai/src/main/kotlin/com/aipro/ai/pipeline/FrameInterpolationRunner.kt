@@ -67,10 +67,16 @@ class FrameInterpolationRunner(
         if (!isReady()) return null
         if (fractions.isEmpty()) return emptyList()
         if (isTimeStepModel()) {
-            return fractions.map { fraction ->
-                inferAtTime(previous, next, fraction)
-                    ?: return null
+            val generated = mutableListOf<Bitmap>()
+            for (fraction in fractions) {
+                val frame = inferAtTime(previous, next, fraction)
+                if (frame == null) {
+                    generated.forEach { it.recycle() }
+                    return null
+                }
+                generated += frame
             }
+            return generated
         }
         val output = arrayOfNulls<Bitmap>(fractions.size)
         val pending = fractions.indices
