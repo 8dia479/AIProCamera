@@ -46,6 +46,8 @@ data class CameraCapabilities(
     val rawSupported: Boolean,
     val rawSizes: List<SizeInfo>,
     val jpegSizes: List<SizeInfo>,
+    /** JPEG sizes advertised by SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION (API 31+). */
+    val maximumResolutionJpegSizes: List<SizeInfo> = emptyList(),
     val heifSupported: Boolean,
     val jpegRSupported: Boolean,
     val yuvSizes: List<SizeInfo>,
