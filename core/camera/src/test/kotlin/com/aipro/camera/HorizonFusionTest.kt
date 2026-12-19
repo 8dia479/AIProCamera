@@ -3,7 +3,6 @@ package com.aipro.camera
 import com.aipro.camera.stabilizer.HorizonFusion
 import com.aipro.camera.stabilizer.VisualHorizonEstimator
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HorizonFusionTest {
