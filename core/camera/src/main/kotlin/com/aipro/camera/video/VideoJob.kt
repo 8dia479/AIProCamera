@@ -34,6 +34,7 @@ data class VideoJob(
     val slowMotionSpeed: Float = 1.0f,
     val aiUpscale2x: Boolean = false,
     val aiDeblur: Boolean = false,
+    val aiAutoTone: Boolean = false,
     // Experimental horizon-lock roll captured when the recording was made (degrees, 0 = off).
     val horizonRollDegrees: Float = 0f,
     /** Time-varying horizon correction captured during recording. */
