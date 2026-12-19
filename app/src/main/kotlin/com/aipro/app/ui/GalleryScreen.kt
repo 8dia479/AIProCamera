@@ -58,6 +58,7 @@ import com.aipro.app.GalleryMediaType
 import com.aipro.app.EraseMaskPoint
 import com.aipro.app.EraseMaskStroke
 import com.aipro.camera.video.VideoTone
+import com.aipro.common.ShootingPurpose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -129,6 +130,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var gainBlue by remember(selected.uri) { mutableFloatStateOf(1f) }
             var slowMotionSpeed by remember(selected.uri) { mutableFloatStateOf(1.0f) }
             var videoUpscale2x by remember(selected.uri) { mutableStateOf(false) }
+            var photoAiMood by remember(selected.uri) { mutableStateOf(ShootingPurpose.AUTO) }
             var videoDeblur by remember(selected.uri) { mutableStateOf(false) }
             var eraseMode by remember(selected.uri) { mutableStateOf(false) }
             val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
@@ -270,6 +272,30 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
                     ) { Text("선택 영역 AI 지우기") }
                 } else {
+                    Text(
+                        "AI 분위기 보정 스타일",
+                        color = Color(0xFFCCCCCC),
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 5.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        listOf(
+                            ShootingPurpose.AUTO to "자동",
+                            ShootingPurpose.PORTRAIT to "인물",
+                            ShootingPurpose.LANDSCAPE to "풍경",
+                            ShootingPurpose.URBAN to "도시",
+                        ).forEach { (purpose, label) ->
+                            Text(
+                                label,
+                                color = if (photoAiMood == purpose) Color(0xFFFFD166) else Color.White,
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable { photoAiMood = purpose }.padding(6.dp),
+                            )
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,9 +417,16 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                     )
                 }
                 Button(
-                    onClick = { vm.enhanceGalleryItem(selected) },
+                    onClick = {
+                        vm.enhanceGalleryItem(
+                            selected,
+                            photoPurpose = if (selected.type == GalleryMediaType.PHOTO) photoAiMood else null,
+                        )
+                    },
                     modifier = Modifier.weight(1f),
-                ) { Text(if (selected.type == GalleryMediaType.PHOTO) "AI 자동 보정" else "기본 보정") }
+                ) {
+                    Text(if (selected.type == GalleryMediaType.PHOTO) "AI 분위기 보정" else "기본 보정")
+                }
             }
             Text(
                 "원본은 그대로 보존됩니다. 사진은 현재 앱이 지원하는 크기(긴 변 최대 4096px)로 수동 색보정 사본을 만들고, " +
