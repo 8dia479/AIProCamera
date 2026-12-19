@@ -80,6 +80,7 @@ class ToneShaderProgram {
     private var externalTextureLocation = 0
     private var bitmapTextureLocation = 0
     private var useBitmapLocation = 0
+    private var focusPeakingLocation = 0
     private var cubeLutSamplerLocation = 0
     private var cubeLutEnabledLocation = 0
     private var cubeLutSizeLocation = 0
@@ -145,6 +146,7 @@ class ToneShaderProgram {
         externalTextureLocation = GLES20.glGetUniformLocation(program, "uTexture")
         bitmapTextureLocation = GLES20.glGetUniformLocation(program, "uBitmapTexture")
         useBitmapLocation = GLES20.glGetUniformLocation(program, "uUseBitmap")
+        focusPeakingLocation = GLES20.glGetUniformLocation(program, "uFocusPeaking")
         cubeLutSamplerLocation = GLES20.glGetUniformLocation(program, "uCubeLut")
         cubeLutEnabledLocation = GLES20.glGetUniformLocation(program, "uUseCubeLut")
         cubeLutSizeLocation = GLES20.glGetUniformLocation(program, "uCubeLutSize")
@@ -233,6 +235,7 @@ class ToneShaderProgram {
         texelWidth: Float = 0f,
         texelHeight: Float = 0f,
         aspect: Float = 1f,
+        focusPeaking: Boolean = false,
     ) {
         drawInternal(
             textureId = textureId,
@@ -244,6 +247,7 @@ class ToneShaderProgram {
             texelWidth = texelWidth,
             texelHeight = texelHeight,
             aspect = aspect,
+            focusPeaking = focusPeaking,
         )
     }
 
@@ -298,6 +302,7 @@ class ToneShaderProgram {
         texelWidth: Float,
         texelHeight: Float,
         aspect: Float,
+        focusPeaking: Boolean = false,
     ) {
         if (program == 0) return
         GLES20.glUseProgram(program)
@@ -309,6 +314,7 @@ class ToneShaderProgram {
         GLES20.glUniform1i(externalTextureLocation, 0)
         GLES20.glUniform1i(bitmapTextureLocation, 1)
         GLES20.glUniform1f(useBitmapLocation, if (externalTexture) 0f else 1f)
+        GLES20.glUniform1f(focusPeakingLocation, if (focusPeaking && externalTexture) 1f else 0f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(
             if (externalTexture) GLES20.GL_TEXTURE_2D else GLES20.GL_TEXTURE_2D,
@@ -455,6 +461,7 @@ class ToneShaderProgram {
             uniform samplerExternalOES uTexture;
             uniform sampler2D uBitmapTexture;
             uniform float uUseBitmap;
+            uniform float uFocusPeaking;
             uniform sampler2D uCubeLut;
             uniform float uUseCubeLut;
             uniform float uCubeLutSize;
@@ -575,6 +582,20 @@ class ToneShaderProgram {
                 float vibranceScale = 1.0 + uVibrance * (1.0 - clamp(chroma * 1.6, 0.0, 1.0));
                 c = clamp(mix(vec3(luma), c, uSaturation * vibranceScale), 0.0, 1.0);
                 c = clamp(applyCubeLut(c), 0.0, 1.0);
+
+                // Focus peaking uses local high-frequency luminance contrast from the live
+                // camera texture. It is a preview-only overlay and is never baked into video.
+                if (uFocusPeaking > 0.5) {
+                    float centerLuma = dot(rgbAt(vTexCoord), vec3(0.299, 0.587, 0.114));
+                    float leftLuma = dot(rgbAt(vTexCoord - vec2(uTexelSize.x, 0.0)), vec3(0.299, 0.587, 0.114));
+                    float rightLuma = dot(rgbAt(vTexCoord + vec2(uTexelSize.x, 0.0)), vec3(0.299, 0.587, 0.114));
+                    float upLuma = dot(rgbAt(vTexCoord + vec2(0.0, uTexelSize.y)), vec3(0.299, 0.587, 0.114));
+                    float downLuma = dot(rgbAt(vTexCoord - vec2(0.0, uTexelSize.y)), vec3(0.299, 0.587, 0.114));
+                    float edgeEnergy = abs(leftLuma - rightLuma) + abs(upLuma - downLuma);
+                    float localDetail = abs(4.0 * centerLuma - leftLuma - rightLuma - upLuma - downLuma);
+                    float peak = smoothstep(0.16, 0.42, max(edgeEnergy * 0.75, localDetail * 1.4));
+                    c = mix(c, vec3(1.0, 0.08, 0.10), peak * 0.88);
+                }
 
                 gl_FragColor = vec4(c, 1.0);
             }
