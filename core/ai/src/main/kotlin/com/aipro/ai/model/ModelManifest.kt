@@ -8,6 +8,7 @@ enum class ModelTask(val label: String) {
     DENOISE("노이즈 제거"),
     DEBLUR("흐림 보정"),
     OBJECT_REMOVAL("AI 지우개"),
+    FRAME_INTERPOLATION("동영상 프레임 보간"),
     SUPER_RESOLUTION("업스케일링"),
     PORTRAIT("인물 처리");
 
