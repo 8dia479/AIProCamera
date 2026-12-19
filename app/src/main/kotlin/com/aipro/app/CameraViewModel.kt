@@ -277,7 +277,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // inference drops the newest frame rather than queueing stale frames behind the camera.
         controller.onHorizonLumaFrame = { bytes, width, height, rowStride, pixelStride, timestamp ->
             val model = modelManager.modelFor(ModelTask.HORIZON_ESTIMATION)
-            if (model != null && horizonAiBusy.compareAndSet(false, true)) {
+            if (model != null && _ui.value.horizonLock && horizonAiBusy.compareAndSet(false, true)) {
                 viewModelScope.launch(Dispatchers.Default) {
                     try {
                         val estimate = horizonModelAnalyzer.analyze(
