@@ -342,7 +342,7 @@ private fun ModeRow(state: CameraUiState, vm: CameraViewModel) {
             ModeItem("HDR", state.hdrEnabled) { vm.toggleHdr() }
         } else {
             ModeItem("액션", state.actionMode) { vm.toggleActionMode() }
-            ModeItem("실시간", state.realtimeProcessing) { vm.toggleRealtimeProcessing() }
+            ModeItem("프리뷰 효과", state.realtimeProcessing) { vm.toggleRealtimeProcessing() }
         }
         // Available in both modes: the preview and stills are leveled, video gets a leveled copy.
         ModeItem("수평잠금", state.horizonLock) { vm.toggleHorizonLock() }
