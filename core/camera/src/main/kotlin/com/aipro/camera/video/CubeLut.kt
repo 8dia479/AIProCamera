@@ -30,18 +30,27 @@ object CubeLutParser {
                 line.startsWith("LUT_1D_SIZE", ignoreCase = true) ->
                     error("1D LUT는 지원하지 않습니다. 3D LUT .cube 파일을 선택해 주세요.")
                 line.startsWith("LUT_3D_SIZE", ignoreCase = true) -> {
-                    size = line.substringAfter(' ').trim().toIntOrNull()
+                    size = line.split(Regex("\\s+")).getOrNull(1)?.toIntOrNull()
                         ?: error("LUT_3D_SIZE 값이 잘못됐습니다")
                     require(size in 2..65) { "3D LUT 크기는 2~65만 지원합니다" }
                 }
                 line.startsWith("DOMAIN_MIN", ignoreCase = true) -> {
-                    val parsed = parseTriple(line.substringAfter(' '))
+                    val parsed = parseTriple(line.substringAfter(Regex("\\s+").find(line)!!.value))
                     parsed.copyInto(domainMin)
                 }
                 line.startsWith("DOMAIN_MAX", ignoreCase = true) -> {
-                    val parsed = parseTriple(line.substringAfter(' '))
+                    val parsed = parseTriple(line.substringAfter(Regex("\\s+").find(line)!!.value))
                     parsed.copyInto(domainMax)
                 }
+                line.startsWith("LUT_3D_INPUT_RANGE", ignoreCase = true) -> {
+                    val parts = line.split(Regex("\\s+"))
+                    require(parts.size == 7) { "LUT_3D_INPUT_RANGE 값이 잘못됐습니다" }
+                    for (channel in 0..2) {
+                        domainMin[channel] = parts[channel + 1].toFloat()
+                        domainMax[channel] = parts[channel + 4].toFloat()
+                    }
+                }
+                line.startsWith("LUT_1D_INPUT_RANGE", ignoreCase = true) -> Unit
                 else -> {
                     val triple = parseTriple(line)
                     values.add(triple[0])
