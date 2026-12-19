@@ -132,6 +132,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var videoUpscale2x by remember(selected.uri) { mutableStateOf(false) }
             var photoAiMood by remember(selected.uri) { mutableStateOf(ShootingPurpose.AUTO) }
             var videoDeblur by remember(selected.uri) { mutableStateOf(false) }
+            var videoAutoTone by remember(selected.uri) { mutableStateOf(true) }
             var eraseMode by remember(selected.uri) { mutableStateOf(false) }
             val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
             var eraseViewportWidth by remember(selected.uri) { mutableFloatStateOf(0f) }
@@ -155,6 +156,25 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
             )
             if (selected.type == GalleryMediaType.VIDEO) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        if (videoAutoTone) "AI 자동 색상 ✓" else "AI 자동 색상",
+                        color = if (videoAutoTone) Color(0xFFFFD166) else Color.White,
+                        fontSize = 11.sp,
+                        modifier = Modifier.clickable { videoAutoTone = !videoAutoTone }.padding(7.dp),
+                    )
+                }
+                if (videoAutoTone) {
+                    Text(
+                        "대표 프레임을 분석해 장면별 대비·채도·색온도·선명도를 자동 설정합니다.",
+                        color = Color(0xFFBBBBBB),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                }
                 Text("스무스 슬로모션", color = Color.White, fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp))
                 Row(
@@ -402,6 +422,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                                 slowMotionSpeed = slowMotionSpeed,
                                 aiUpscale2x = videoUpscale2x,
                                 aiDeblur = videoDeblur,
+                                aiAutoTone = videoAutoTone,
                             )
                         }
                     },
