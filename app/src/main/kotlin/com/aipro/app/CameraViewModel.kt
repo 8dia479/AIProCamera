@@ -717,8 +717,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 target.close()
+                val updatedGallery = queryAppGallery()
                 withContext(Dispatchers.Main) {
-                    _ui.update { it.copy(message = "수동 색상 보정 저장 완료 · 원본 보존", galleryItems = queryAppGallery()) }
+                    _ui.update { it.copy(message = "수동 색상 보정 저장 완료 · 원본 보존", galleryItems = updatedGallery) }
                 }
             } catch (error: Throwable) {
                 AiproLog.e("Gallery", "manual photo color correction failed", error)
