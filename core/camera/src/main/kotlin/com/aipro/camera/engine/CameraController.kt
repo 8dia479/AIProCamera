@@ -1588,7 +1588,7 @@ class CameraController(context: Context) {
         val characteristics = characteristics ?: return Result.failure(IllegalStateException("카메라 특성 없음"))
         if (device == null) return Result.failure(IllegalStateException("카메라가 준비되지 않았습니다"))
         val availableVideoSizes = videoResolutionOptions()
-        val requestedVideoSize = preferredVideoSize?.takeIf { it in availableVideoSizes }
+        val requestedVideoSize = selectedVideoResolution()?.takeIf { it in availableVideoSizes }
         val requestedFps = selectedVideoFps()
         val selection = requestedVideoSize?.let { VideoProfileSelector.Selection(it, requestedFps) }
             ?: VideoProfileSelector.select(caps.videoSizes, targetFps = requestedFps, aspect = stillAspect)
@@ -1599,13 +1599,14 @@ class CameraController(context: Context) {
         if (selection.fps >= 120 && selection.size !in caps.highSpeedVideoSizes) {
             return Result.failure(IllegalStateException("고속 녹화 세션에서 이 해상도를 지원하지 않습니다"))
         }
-        recordingFps = selection.fps
-        recordingHighSpeed = selection.fps >= 120
+        val highSpeedRequested = selection.fps >= 120
         val videoEncoder = preferredVideoEncoder(selection.size, selection.fps)
         recordingCodecLabel = if (videoEncoder == MediaRecorder.VideoEncoder.HEVC) "HEVC" else "H.264"
 
         val target = runCatching { sink.createVideoTarget("video/mp4", ORIGINAL_VIDEO_DIR, "mp4") }
             .getOrElse { return Result.failure(it) }
+        recordingFps = selection.fps
+        recordingHighSpeed = highSpeedRequested
 
         // MediaRecorder is a strict state machine:
         // sources -> output format -> output file -> codecs -> prepare().
@@ -1640,6 +1641,8 @@ class CameraController(context: Context) {
             mediaRecorder
         }
         prepared.onFailure { error ->
+            recordingHighSpeed = false
+            recordingFps = 30
             runCatching { target.close() }
             runCatching { sink.delete(target.uri) }
             AiproLog.e(TAG, "recorder prepare failed size=${selection.size.width}x${selection.size.height} audio=$withAudio", error)
@@ -1654,6 +1657,9 @@ class CameraController(context: Context) {
                 runCatching { target.close() }
                 runCatching { sink.delete(target.uri) }
                 mode = CaptureMode.PHOTO
+                recordingHighSpeed = false
+                recordingFps = 30
+                recreateSession()
                 return Result.failure(IllegalStateException("MediaRecorder surface 생성 실패"))
             }
         recorderTarget = target
@@ -1682,6 +1688,8 @@ class CameraController(context: Context) {
                 runCatching { sink.delete(target.uri) }
                 recordStartedAt = 0L
                 mode = CaptureMode.PHOTO
+                recordingHighSpeed = false
+                recordingFps = 30
                 recreateSession()
                 _state.value = EngineState.Error("녹화 시작 실패", error)
             }
@@ -1693,6 +1701,8 @@ class CameraController(context: Context) {
             runCatching { sink.delete(target.uri) }
             recordStartedAt = 0L
             mode = CaptureMode.PHOTO
+            recordingHighSpeed = false
+            recordingFps = 30
             recreateSession()
             _state.value = EngineState.Error("녹화 세션 구성 실패", error)
             return Result.failure(error)
