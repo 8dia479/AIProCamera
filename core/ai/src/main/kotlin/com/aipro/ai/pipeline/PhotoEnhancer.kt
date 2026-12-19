@@ -6,6 +6,7 @@ import com.aipro.ai.backend.AccelerationBackend
 import com.aipro.ai.model.ModelManager
 import com.aipro.ai.model.ModelTask
 import com.aipro.ai.scene.SceneAnalyzer
+import com.aipro.ai.scene.SceneAnalysis
 import com.aipro.common.AiproLog
 import com.aipro.common.ShootingPurpose
 import com.aipro.nativebridge.NativeImageOps
@@ -25,6 +26,7 @@ class PhotoEnhancer(
 
     private companion object {
         const val TAG = "Enhancer"
+        const val MAX_TILED_OUTPUT_BYTES = 256L * 1024L * 1024L
     }
 
     fun enhance(
@@ -34,11 +36,12 @@ class PhotoEnhancer(
         maxUpscale: Int = 1,
         threads: Int = 4,
         backend: AccelerationBackend = AccelerationBackend.CPU_XNNPACK,
+        analysisOverride: SceneAnalysis? = null,
     ): EnhancementResult? {
         val startedAt = System.currentTimeMillis()
         val working = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) source
         else source.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-        val analysis = sceneAnalyzer.analyze(working)
+        val analysis = analysisOverride ?: sceneAnalyzer.analyze(working)
         val plan = EnhancementPlan.build(analysis, purpose, nightEnabled, maxUpscale)
         val steps = mutableListOf<String>()
         val usedModels = mutableListOf<String>()
@@ -139,6 +142,7 @@ class PhotoEnhancer(
         AiproLog.i(TAG, "enhanced ${width}x$height in ${System.currentTimeMillis() - startedAt}ms :: ${steps.joinToString()}")
 
         return EnhancementResult(
+            bitmap = current,
             width = width,
             height = height,
             steps = steps,
@@ -147,6 +151,126 @@ class PhotoEnhancer(
             plan = plan,
             scene = analysis,
         )
+    }
+
+    /**
+     * Processes a full-resolution original in overlapping regions. Only the final output bitmap
+     * spans the complete image; source decoding and AI/native working buffers remain tile-sized.
+     * The overlap is cropped away from each tile to suppress model/denoise edge seams.
+     */
+    fun enhanceTiled(
+        reader: RegionCaptureReader,
+        purpose: ShootingPurpose,
+        nightEnabled: Boolean,
+        threads: Int = 4,
+        backend: AccelerationBackend = AccelerationBackend.CPU_XNNPACK,
+        tileSize: Int = 768,
+        overlap: Int = 64,
+        onProgress: (Float) -> Unit = {},
+    ): EnhancementResult? {
+        val startedAt = System.currentTimeMillis()
+        val width = reader.width
+        val height = reader.height
+        if (width <= 0 || height <= 0) return null
+        val outputBytes = width.toLong() * height * 4L
+        require(outputBytes <= MAX_TILED_OUTPUT_BYTES) {
+            "원본 출력이 너무 커서 타일 처리할 수 없습니다 (${width}×${height}, ${outputBytes / 1024 / 1024}MB)"
+        }
+
+        val thumbnail = reader.decodeThumbnail(1024) ?: return null
+        val analysis = try {
+            sceneAnalyzer.analyze(thumbnail)
+        } finally {
+            thumbnail.recycle()
+        }
+
+        val output = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (error: OutOfMemoryError) {
+            AiproLog.e(TAG, "full-resolution tiled output allocation failed", error)
+            return null
+        }
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val coreSize = tileSize.coerceIn(256, 1536)
+        val pad = overlap.coerceIn(16, 192)
+        val columns = (width + coreSize - 1) / coreSize
+        val rows = (height + coreSize - 1) / coreSize
+        val totalTiles = columns * rows
+        var completed = 0
+        var template: EnhancementResult? = null
+        val modelIds = linkedSetOf<String>()
+        val tileSteps = linkedSetOf<String>()
+
+        try {
+            for (coreTop in 0 until height step coreSize) {
+                for (coreLeft in 0 until width step coreSize) {
+                    val coreRight = minOf(coreLeft + coreSize, width)
+                    val coreBottom = minOf(coreTop + coreSize, height)
+                    val regionLeft = maxOf(0, coreLeft - pad)
+                    val regionTop = maxOf(0, coreTop - pad)
+                    val regionRight = minOf(width, coreRight + pad)
+                    val regionBottom = minOf(height, coreBottom + pad)
+                    val tileInput = reader.decodeRegion(
+                        android.graphics.Rect(regionLeft, regionTop, regionRight, regionBottom),
+                    ) ?: error("타일 원본을 읽지 못했습니다: x=${regionLeft} y=${regionTop}")
+                    var tileResult: EnhancementResult? = null
+                    try {
+                        tileResult = enhance(
+                            source = tileInput,
+                            purpose = purpose,
+                            nightEnabled = nightEnabled,
+                            maxUpscale = 1,
+                            threads = threads,
+                            backend = backend,
+                            analysisOverride = analysis,
+                        ) ?: error("타일 AI 보정 결과가 없습니다")
+                        val sourceRect = android.graphics.Rect(
+                            coreLeft - regionLeft,
+                            coreTop - regionTop,
+                            coreRight - regionLeft,
+                            coreBottom - regionTop,
+                        )
+                        val destinationRect = android.graphics.Rect(coreLeft, coreTop, coreRight, coreBottom)
+                        canvas.drawBitmap(tileResult.bitmap, sourceRect, destinationRect, paint)
+                        if (template == null) template = tileResult
+                        modelIds += tileResult.modelIds
+                        tileSteps += tileResult.steps
+                    } finally {
+                        tileResult?.bitmap?.takeIf { it !== tileInput && it !== output }?.recycle()
+                        tileInput.recycle()
+                    }
+                    completed += 1
+                    onProgress(completed.toFloat() / totalTiles.toFloat())
+                }
+            }
+
+            val first = template ?: error("처리된 이미지 타일이 없습니다")
+            val steps = first.steps.toMutableList().apply {
+                add("tiled(full-resolution ${width}x${height}, ${totalTiles} tiles, overlap=${pad}px)")
+                if (tileSteps.any { it.startsWith("upscale(skipped") }) {
+                    add("upscale(skipped: tiled mode preserves the original full-resolution raster)")
+                }
+            }
+            AiproLog.i(
+                TAG,
+                "tiled enhanced ${width}x${height} using $totalTiles tiles in ${System.currentTimeMillis() - startedAt}ms",
+            )
+            return EnhancementResult(
+                bitmap = output,
+                width = width,
+                height = height,
+                steps = steps,
+                modelIds = modelIds.toList(),
+                elapsedMs = System.currentTimeMillis() - startedAt,
+                plan = first.plan,
+                scene = analysis,
+            )
+        } catch (error: Throwable) {
+            output.recycle()
+            AiproLog.e(TAG, "tiled photo enhancement failed", error)
+            throw error
+        }
     }
 
     /**
