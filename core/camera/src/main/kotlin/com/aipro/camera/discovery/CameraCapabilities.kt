@@ -56,6 +56,10 @@ data class CameraCapabilities(
     val opticalStabilizationSupported: Boolean,
     val maxVideoFps: Int,
     val highSpeedVideoSizes: List<SizeInfo>,
+    /** Camera2 constrained-high-speed FPS endpoints, keyed by the advertised WxH size. */
+    val highSpeedFpsBySize: Map<String, List<Int>> = emptyMap(),
+    /** Dynamic-range profiles advertised by this camera ID (API 33+). */
+    val dynamicRangeProfiles: List<String> = emptyList(),
     // --- misc ---------------------------------------------------------------------
     val flashAvailable: Boolean,
     val logicalMultiCamera: Boolean,
