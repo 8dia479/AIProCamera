@@ -166,7 +166,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val cameras = controller.discoverCameras()
-        _ui.update { it.copy(cameras = cameras, selectedCameraId = cameras.firstOrNull()?.cameraId) }
+        // Start on the main 1x rear camera rather than the first enumerated ultra-wide module.
+        val defaultCamera = cameras.firstOrNull { it.facing == Facing.BACK && it.lensType == LensType.WIDE }
+            ?: cameras.firstOrNull { it.facing == Facing.BACK }
+            ?: cameras.firstOrNull()
+        _ui.update { it.copy(cameras = cameras, selectedCameraId = defaultCamera?.cameraId) }
         viewModelScope.launch { controller.state.collect { state -> _ui.update { it.copy(engineState = state) } } }
         viewModelScope.launch { controller.frameInfo.collect { frame -> _ui.update { it.copy(frame = frame) } } }
         viewModelScope.launch { controller.previewGeometry.collect { geo -> _ui.update { it.copy(geometry = geo) } } }
