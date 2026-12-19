@@ -113,6 +113,7 @@ class CameraController(context: Context) {
 
     private var cameraId: String? = null
     private var device: CameraDevice? = null
+    private val cameraOpenMutex = kotlinx.coroutines.sync.Mutex()
     @Volatile private var session: CameraCaptureSession? = null
     private var repeatingRequest: CaptureRequest? = null
     private var characteristics: CameraCharacteristics? = null
@@ -197,6 +198,8 @@ class CameraController(context: Context) {
         }
 
     private var recorder: MediaRecorder? = null
+    /** Cache the exact Surface returned after prepare(); Camera2 session and request must share it. */
+    @Volatile private var recorderSurface: Surface? = null
     private var recorderTarget: SinkTarget? = null
     private var recorderSize: Size? = null
     private var recordStartedAt = 0L
@@ -386,13 +389,13 @@ class CameraController(context: Context) {
 
     // ------------------------------------------------------------- open / close
 
-    suspend fun openCamera(id: String) {
-        if (cameraId == id && device != null) return
+    suspend fun openCamera(id: String) = cameraOpenMutex.withLock {
+        if (cameraId == id && device != null) return@withLock
         closeSession()
         closeDevice()
         val caps = capabilities(id) ?: run {
             _state.value = EngineState.Error("카메라 $id 정보를 읽을 수 없습니다")
-            return
+            return@withLock
         }
         characteristics = manager.getCameraCharacteristics(id)
         cameraId = id
@@ -403,9 +406,8 @@ class CameraController(context: Context) {
         previewTexture?.setDefaultBufferSize(previewSize.width, previewSize.height)
         updateGeometry(caps)
         manual = ManualSettings.auto(caps.maxDigitalZoom)
-        // The TextureView usually arrives *before* the camera is opened, so the engine has to build
-        // its preview surface here. Without this the first session had no preview target and the
-        // screen stayed black until some unrelated layout change (a ratio switch) rebuilt it.
+        // A SurfaceTexture may report available and then resized immediately. Serialize open calls
+        // so the second callback cannot close the first camera while its session is being created.
         previewTexture?.let { texture ->
             if (previewSurfaceOwnedByEngine) previewSurface?.release()
             previewSurface = Surface(texture)
@@ -417,7 +419,7 @@ class CameraController(context: Context) {
         opened.onFailure {
             _state.value = EngineState.Error("카메라를 열 수 없습니다: ${it.message}", it)
             AiproLog.e(TAG, "openCamera($id) failed", it)
-            return
+            return@withLock
         }
         createSessionIfReady()
     }
@@ -694,8 +696,8 @@ class CameraController(context: Context) {
         }
         val builder = device.createCaptureRequest(template)
         previewSurface?.let { if (it in sessionSurfaces) builder.addTarget(it) }
-        // The recorder surface must receive repeating frames; adding it to the session is not enough.
-        recorder?.surface?.let { if (it in sessionSurfaces) builder.addTarget(it) }
+        // Use the same cached Surface instance that was passed to createCaptureSession().
+        recorderSurface?.let { if (it in sessionSurfaces) builder.addTarget(it) }
         analysisReader?.let { if (it.surface in sessionSurfaces) builder.addTarget(it.surface) }
         CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
         if (mode == CaptureMode.VIDEO) {
@@ -759,10 +761,9 @@ class CameraController(context: Context) {
     private fun applyRecordingRepeatingRequest() {
         val activeSession = session ?: error("녹화 세션이 없습니다")
         val request = buildPreviewRequest() ?: error("녹화 요청을 만들 수 없습니다")
-        val recorderSurface = recorder?.surface ?: error("MediaRecorder surface가 없습니다")
-        // CaptureRequest does not expose its target list on Android; verify the surface
-        // belongs to the active recording session. buildPreviewRequest adds it as a target.
-        check(recorderSurface in sessionSurfaces) { "녹화 세션에 MediaRecorder surface가 없습니다" }
+        val activeRecorderSurface = recorderSurface ?: error("MediaRecorder surface가 없습니다")
+        // Verify the exact cached instance passed to createCaptureSession().
+        check(activeRecorderSurface in sessionSurfaces) { "녹화 세션에 MediaRecorder surface가 없습니다" }
         repeatingRequest = request
         @Suppress("DEPRECATION")
         activeSession.setRepeatingRequest(request, repeatingCallback, handler)
@@ -1391,6 +1392,14 @@ class CameraController(context: Context) {
             )
         }
         recorder = prepared.getOrThrow()
+        recorderSurface = runCatching { recorder?.surface }.getOrNull()
+            ?: run {
+                releaseRecorder(deleteFile = true)
+                runCatching { target.close() }
+                runCatching { sink.delete(target.uri) }
+                mode = CaptureMode.PHOTO
+                return Result.failure(IllegalStateException("MediaRecorder surface 생성 실패"))
+            }
         recorderTarget = target
         recorderSize = Size(selection.size.width, selection.size.height)
         mode = CaptureMode.VIDEO
@@ -1438,7 +1447,7 @@ class CameraController(context: Context) {
         closeSession()
         val surfaces = mutableListOf<Surface>()
         previewSurface?.let { surfaces += it }
-        recorder?.let { surfaces += it.surface }
+        recorderSurface?.let { surfaces += it }
         val device = device ?: return
         sessionSurfaces.clear()
         sessionSurfaces.addAll(surfaces)
@@ -1504,6 +1513,7 @@ class CameraController(context: Context) {
         runCatching { recorder?.reset() }
         runCatching { recorder?.release() }
         recorder = null
+        recorderSurface = null
         recorderSize = null
         // The MediaStore entry is closed either way; the caller deletes it when the take failed.
         recorderTarget?.let { runCatching { it.close() } }
