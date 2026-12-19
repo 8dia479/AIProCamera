@@ -693,7 +693,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 MediaStore.MediaColumns.WIDTH,
                 MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.RELATIVE_PATH,
-                MediaStore.MediaColumns.DESCRIPTION,
+                if (type == GalleryMediaType.PHOTO) MediaStore.Images.ImageColumns.DESCRIPTION
+                else MediaStore.Video.VideoColumns.DESCRIPTION,
             )
             resolver.query(
                 collection,
@@ -708,7 +709,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
                 val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-                val descriptionColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DESCRIPTION)
+                val descriptionColumn = cursor.getColumnIndex(
+                    if (type == GalleryMediaType.PHOTO) MediaStore.Images.ImageColumns.DESCRIPTION
+                    else MediaStore.Video.VideoColumns.DESCRIPTION,
+                )
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val description = if (descriptionColumn >= 0) cursor.getString(descriptionColumn).orEmpty() else ""
