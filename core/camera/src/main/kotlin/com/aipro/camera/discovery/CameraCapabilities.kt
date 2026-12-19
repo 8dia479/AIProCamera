@@ -69,6 +69,8 @@ data class CameraCapabilities(
     val logicalMultiCamera: Boolean,
     val physicalCameraIds: List<String>,
     val lensDistortionCorrectionSupported: Boolean,
+    /** HEIC stream sizes explicitly advertised by Camera2 (separate from JPEG sizes). */
+    val heifSizes: List<SizeInfo> = emptyList(),
 ) {
     val isLogicalOnly: Boolean get() = logicalMultiCamera && physicalCameraIds.isNotEmpty()
 
