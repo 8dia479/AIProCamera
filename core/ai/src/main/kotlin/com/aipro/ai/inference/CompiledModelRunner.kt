@@ -154,7 +154,7 @@ internal object CompiledModelRunner {
 
             val secondBitmap = maskBitmap ?: secondFrameBitmap
             if (secondBitmap != null) {
-                require(inputs.size >= 2 && manifest.inputShapes.size >= 2) {
+                require(inputs.size == 2 && manifest.inputShapes.size == 2) {
                     "이 모델은 두 개의 입력 텐서가 필요합니다"
                 }
                 val isMaskInput = manifest.modelTask == ModelTask.OBJECT_REMOVAL && maskBitmap != null
