@@ -30,6 +30,7 @@ class VideoPostProcessor(
     private val context: Context,
     private val frameInterpolator: ((previous: Bitmap, next: Bitmap, fractions: List<Float>) -> List<Bitmap>?)? = null,
     private val frameUpscaler: ((source: Bitmap) -> Bitmap?)? = null,
+    private val frameDeblurrer: ((source: Bitmap) -> Bitmap?)? = null,
 ) {
 
     data class Output(
@@ -84,6 +85,16 @@ class VideoPostProcessor(
                     IllegalStateException("AI 동영상 2x 업스케일은 FHD 이하 원본에서만 지원합니다"),
                 )
             }
+            if (job.aiDeblur && frameDeblurrer == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("로컬 동영상 DEBLUR 모델이 설치되지 않았거나 입력 규격이 맞지 않습니다"),
+                )
+            }
+            if (job.aiDeblur && info.width.toLong() * info.height > MAX_AI_DEBLUR_PIXELS) {
+                return@withContext Result.failure(
+                    IllegalStateException("AI 동영상 뭉개짐 보정은 FHD 이하 원본만 지원합니다"),
+                )
+            }
             val segmentCount = ((info.durationUs + SEGMENT_US - 1) / SEGMENT_US).toInt().coerceAtLeast(1)
             current = current.copy(
                 width = info.width * if (job.aiUpscale2x) 2 else 1,
@@ -111,6 +122,7 @@ class VideoPostProcessor(
                 slowMotionSpeed = job.slowMotionSpeed,
                 frameInterpolator = frameInterpolator,
                 frameUpscaler = frameUpscaler,
+                frameDeblurrer = frameDeblurrer,
                 upscaleFactor = if (job.aiUpscale2x) 2 else 1,
             )
 
@@ -255,6 +267,7 @@ class VideoPostProcessor(
         /** 2 s segments: short enough that a pause loses little work, long enough to amortise codec setup. */
         const val SEGMENT_US = 2_000_000L
         private const val MAX_AI_UPSCALE_PIXELS = 2_073_600L
+        private const val MAX_AI_DEBLUR_PIXELS = 2_073_600L
 
         /** Default tone chain per shooting purpose; Urban is punchier, Portrait softer. */
         fun toneFor(purpose: String, nightMode: Boolean): VideoTone = when {
