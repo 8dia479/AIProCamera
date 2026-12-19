@@ -32,6 +32,7 @@ data class VideoJob(
     val tone: VideoTone = VideoTone(),
     /** Playback speed: 1.0 = normal, 0.5/0.25/0.1/0.05 = AI-interpolated slow motion. */
     val slowMotionSpeed: Float = 1.0f,
+    val aiUpscale2x: Boolean = false,
     // Experimental horizon-lock roll captured when the recording was made (degrees, 0 = off).
     val horizonRollDegrees: Float = 0f,
     /** Time-varying horizon correction captured during recording. */
