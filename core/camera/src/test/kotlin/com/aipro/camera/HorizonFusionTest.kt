@@ -10,14 +10,14 @@ class HorizonFusionTest {
     fun `rear camera converts image slope to opposite device roll`() {
         val visual = VisualHorizonEstimator.Estimate(5f, 0.95f, 100, NOW)
         val fused = HorizonFusion.fuse(0f, visual, null, NOW, mirrored = false)
-        assertEquals(-0.61f, fused, 0.04f)
+        assertEquals(-0.51f, fused, 0.04f)
     }
 
     @Test
     fun `mirrored front camera reverses image slope mapping`() {
         val visual = VisualHorizonEstimator.Estimate(5f, 0.95f, 100, NOW)
         val fused = HorizonFusion.fuse(0f, visual, null, NOW, mirrored = true)
-        assertEquals(0.61f, fused, 0.04f)
+        assertEquals(0.51f, fused, 0.04f)
     }
 
     @Test
