@@ -122,9 +122,6 @@ internal class VideoSegmentEncoder(
             require(upscaleFactor == 1 || (upscaleFactor == 2 && frameUpscaler != null)) {
                 "AI 2x 업스케일 모델이 준비되지 않았습니다"
             }
-            require(frameDeblurrer != null || upscaleFactor == 1 && slowMotionSpeed >= 0.999f || frameDeblurrer == null) {
-                "AI DEBLUR 모델이 준비되지 않았습니다"
-            }
             if (slowMotionSpeed < 0.999f && width.toLong() * height > MAX_AI_SLOW_MOTION_PIXELS) {
                 throw IllegalStateException("AI 슬로모션은 현재 FHD 이하 영상만 지원합니다")
             }
