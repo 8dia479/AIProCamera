@@ -197,7 +197,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val horizonController = HorizonLockController(app)
     private val _horizonRollFlow = MutableStateFlow(0f)
     @Volatile private var lastPreviewRollPublishNanos = 0L
-    private var actionModeOwnsHorizonLock = false
     private val recordingHorizonSamples = mutableListOf<HorizonSample>()
     private var lastHorizonSampleUs = 0L
     @Volatile private var recordingSensorStartNanos = 0L
@@ -656,7 +655,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             latestAiHorizonEstimate = null
             controller.setHorizonRoll(0f)
             controller.setHorizonLockEnabled(false)
-            actionModeOwnsHorizonLock = false
         }
     }
 
@@ -1428,7 +1426,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 액션 모드: 플랫폼 EIS/OIS + 디지털 크롭으로 흔들림을 줄인다 (동영상 전용). */
     fun toggleActionMode() {
-        // Changing Action Mode rebuilds the Camera2 request/session and must be done before REC.
+        // Action mode is independent from horizon lock. It must never silently enable
+        // full-frame roll correction: Camera2 EIS/OIS is the stabilizer for this mode.
         if (_ui.value.recordingStartedAt != null) return
         val enable = !_ui.value.actionMode
         if (enable && _ui.value.videoFps >= 120) {
@@ -1436,32 +1435,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         controller.setActionMode(enable)
-        if (enable && _ui.value.mode == CaptureMode.VIDEO && !_ui.value.horizonLock && horizonController.isSupported) {
-            val started = runCatching { horizonController.start() }.getOrDefault(false)
-            if (started) {
-                actionModeOwnsHorizonLock = true
-                lockedDisplayRotation = _ui.value.displayRotationDegrees
-                controller.setHorizonLockEnabled(true)
-                val initialRoll = fusedHorizonRoll(horizonController.rollDegrees.value, System.nanoTime())
-                controller.setHorizonRoll(initialRoll)
-                _horizonRollFlow.value = initialRoll
-                _ui.update { it.copy(horizonLock = true, horizonSupported = true, horizonStatus = horizonController.statusLabel()) }
-            }
-        } else if (!enable && actionModeOwnsHorizonLock) {
-            actionModeOwnsHorizonLock = false
-            runCatching { horizonController.stop() }
-            controller.setHorizonLockEnabled(false)
-            controller.setHorizonRoll(0f)
-            _horizonRollFlow.value = 0f
-            latestAiHorizonEstimate = null
-            _ui.update { it.copy(horizonLock = false, horizonRollDegrees = 0f, horizonStatus = "꺼짐") }
-        }
         _ui.update {
             it.copy(
                 actionMode = enable,
                 message = if (enable) {
-                    if (it.horizonLock) "액션 모드 켜짐 · EIS 우선 + 3축 센서 추적 크롭 + 수평 보정"
-                    else "액션 모드 켜짐 · EIS 우선 + 3축 센서 추적 크롭"
+                    if (it.horizonLock) "액션 모드 켜짐 · Camera2 EIS/OIS + 1.25× 크롭 · 별도 수평고정 사용 중"
+                    else "액션 모드 켜짐 · Camera2 EIS/OIS + 1.25× 크롭 · 수평고정은 별도 설정"
                 } else {
                     "액션 모드 꺼짐"
                 },
