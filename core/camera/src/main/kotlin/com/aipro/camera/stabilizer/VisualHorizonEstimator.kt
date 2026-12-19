@@ -20,8 +20,10 @@ class VisualHorizonEstimator {
         val timestampNanos: Long = 0L,
     ) {
         val isUsable: Boolean get() = confidence >= MIN_CONFIDENCE &&
-            edgeSamples >= MIN_EDGE_SAMPLES && kotlin.math.abs(angleDegrees) <= MAX_ANGLE_DEGREES
+            edgeSamples >= MIN_EDGE_SAMPLES && abs(angleDegrees) <= MAX_ANGLE_DEGREES
     }
+
+    private data class EdgePoint(val x: Double, val y: Double, val weight: Double)
 
     fun estimate(
         buffer: ByteBuffer,
@@ -29,10 +31,11 @@ class VisualHorizonEstimator {
         height: Int,
         rowStride: Int,
         pixelStride: Int,
+        timestampNanos: Long = 0L,
     ): Estimate {
         if (width < 16 || height < 16 || rowStride <= 0 || pixelStride <= 0) return Estimate()
         val limit = buffer.limit()
-        val points = ArrayList<Pair<Float, Float>>(2048)
+        val points = ArrayList<EdgePoint>(2048)
         var weightSum = 0.0
         var sumX = 0.0
         var sumY = 0.0
@@ -49,7 +52,7 @@ class VisualHorizonEstimator {
                 val weight = magnitude.toDouble()
                 val px = x.toDouble() / width
                 val py = y.toDouble() / height
-                points += px.toFloat() to py.toFloat()
+                points += EdgePoint(px, py, weight)
                 weightSum += weight
                 sumX += px * weight
                 sumY += py * weight
@@ -57,23 +60,23 @@ class VisualHorizonEstimator {
         }
 
         if (points.size < MIN_EDGE_SAMPLES || weightSum <= 0.0) {
-            return Estimate(edgeSamples = points.size)
+            return Estimate(edgeSamples = points.size, timestampNanos = timestampNanos)
         }
         val meanX = sumX / weightSum
         val meanY = sumY / weightSum
         var xx = 0.0
         var yy = 0.0
         var xy = 0.0
-        for ((x, y) in points) {
-            val dx = x - meanX
-            val dy = y - meanY
-            // Approximate gradient magnitude weighting with uniform point weights after threshold.
-            xx += dx * dx
-            yy += dy * dy
-            xy += dx * dy
+        for (point in points) {
+            val dx = point.x - meanX
+            val dy = point.y - meanY
+            // Use the same gradient-magnitude weights for centroid and covariance.
+            xx += dx * dx * point.weight
+            yy += dy * dy * point.weight
+            xy += dx * dy * point.weight
         }
         val trace = xx + yy
-        if (trace <= 1e-9) return Estimate(edgeSamples = points.size)
+        if (trace <= 1e-9) return Estimate(edgeSamples = points.size, timestampNanos = timestampNanos)
         val discriminant = sqrt(((xx - yy) * (xx - yy) + 4.0 * xy * xy).coerceAtLeast(0.0))
         val major = (trace + discriminant) * 0.5
         val minor = (trace - discriminant) * 0.5
@@ -83,6 +86,7 @@ class VisualHorizonEstimator {
             angleDegrees = angle.coerceIn(-45f, 45f),
             confidence = confidence.coerceIn(0f, 1f),
             edgeSamples = points.size,
+            timestampNanos = timestampNanos,
         )
     }
 

@@ -2,16 +2,19 @@ package com.aipro.camera
 
 import com.aipro.camera.stabilizer.VisualHorizonEstimator
 import java.nio.ByteBuffer
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VisualHorizonEstimatorTest {
     @Test
-    fun `horizontal boundary returns near zero angle`() {
+    fun `horizontal boundary returns near zero angle and preserves timestamp`() {
         val image = syntheticLuma(160, 120, 0f)
-        val estimate = VisualHorizonEstimator().estimate(image, 160, 120, 160, 1)
+        val estimate = VisualHorizonEstimator().estimate(image, 160, 120, 160, 1, 1234L)
         assertTrue("angle=${estimate.angleDegrees}", kotlin.math.abs(estimate.angleDegrees) < 2f)
         assertTrue("samples=${estimate.edgeSamples}", estimate.edgeSamples >= 24)
+        assertTrue("timestamp=${estimate.timestampNanos}", estimate.timestampNanos == 1234L)
+        assertTrue("confidence=${estimate.confidence}", estimate.isUsable)
     }
 
     @Test
@@ -20,6 +23,27 @@ class VisualHorizonEstimatorTest {
         val image = syntheticLuma(160, 120, expected)
         val estimate = VisualHorizonEstimator().estimate(image, 160, 120, 160, 1)
         assertTrue("angle=${estimate.angleDegrees}", kotlin.math.abs(estimate.angleDegrees - expected) < 3f)
+    }
+
+    @Test
+    fun `blank frame is rejected`() {
+        val image = ByteBuffer.allocate(160 * 120)
+        val estimate = VisualHorizonEstimator().estimate(image, 160, 120, 160, 1, 99L)
+        assertFalse(estimate.isUsable)
+        assertTrue(estimate.edgeSamples == 0)
+        assertTrue(estimate.timestampNanos == 99L)
+    }
+
+    @Test
+    fun `vertical boundary is not mistaken for horizon`() {
+        val width = 160
+        val height = 120
+        val bytes = ByteArray(width * height)
+        for (y in 0 until height) for (x in 0 until width) {
+            bytes[y * width + x] = if (x > width / 2) 220.toByte() else 30.toByte()
+        }
+        val estimate = VisualHorizonEstimator().estimate(ByteBuffer.wrap(bytes), width, height, width, 1)
+        assertFalse(estimate.isUsable)
     }
 
     private fun syntheticLuma(width: Int, height: Int, angleDegrees: Float): ByteBuffer {

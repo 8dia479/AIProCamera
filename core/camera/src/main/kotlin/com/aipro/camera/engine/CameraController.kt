@@ -1821,8 +1821,9 @@ class CameraController(context: Context) {
                     height = image.height,
                     rowStride = plane.rowStride,
                     pixelStride = plane.pixelStride,
+                    timestampNanos = timestamp,
                 )
-                _visualHorizon.value = estimate.copy(timestampNanos = timestamp)
+                _visualHorizon.value = estimate
             }
         }
         image.close()
