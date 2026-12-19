@@ -85,6 +85,7 @@ data class GalleryItem(
     val codec: String = "",
     val dynamicRangeProfile: String = "SDR",
     val flatLogStyle: Boolean = false,
+    val hdrSource: Boolean = false,
 )
 
 data class CameraUiState(
@@ -715,8 +716,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         val split = part.split('=', limit = 2)
                         if (split.size == 2) split[0] to split[1] else null
                     }.toMap()
+                    val itemUri = ContentUris.withAppendedId(collection, id).toString()
+                    val hdrSource = type == GalleryMediaType.VIDEO &&
+                        (markers["dynamicRange"] in setOf("HDR10", "HDR10_PLUS", "HLG10") ||
+                            runCatching { videoScheduler.isHdrSource(itemUri) }.getOrDefault(false))
                     result += GalleryItem(
-                        uri = ContentUris.withAppendedId(collection, id).toString(),
+                        uri = itemUri,
                         type = type,
                         displayName = cursor.getString(nameColumn) ?: "",
                         dateAddedSeconds = cursor.getLong(dateColumn),
@@ -726,6 +731,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         codec = markers["codec"].orEmpty(),
                         dynamicRangeProfile = markers["dynamicRange"] ?: "SDR",
                         flatLogStyle = markers["flatLogStyle"] == "true",
+                        hdrSource = hdrSource,
                     )
                 }
             }
