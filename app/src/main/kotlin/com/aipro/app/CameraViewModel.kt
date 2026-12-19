@@ -945,10 +945,19 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             model.outputShape[3] >= 3
     }
 
+    fun isVideoUpscaleReady(): Boolean {
+        val model = modelManager.modelFor(ModelTask.SUPER_RESOLUTION) ?: return false
+        if (model.inputShape.size < 4 || model.outputShape.size < 4) return false
+        return model.outputShape[1] >= model.inputShape[1] * 2 &&
+            model.outputShape[2] >= model.inputShape[2] * 2 &&
+            model.outputShape[3] >= 3
+    }
+
     fun enhanceGalleryItem(
         item: GalleryItem,
         videoTone: VideoTone? = null,
         slowMotionSpeed: Float = 1.0f,
+        aiUpscale2x: Boolean = false,
     ) {
         when (item.type) {
             GalleryMediaType.PHOTO -> {
@@ -983,6 +992,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(message = "AI 프레임 보간 모델이 없어. AI 처리 메뉴에서 FRAME_INTERPOLATION 2입력 모델을 설치해.") }
                     return
                 }
+                if (aiUpscale2x && !isVideoUpscaleReady()) {
+                    _ui.update { it.copy(message = "AI 동영상 업스케일 모델이 없어. AI 처리에서 2x SUPER_RESOLUTION 모델을 설치해.") }
+                    return
+                }
+                if (aiUpscale2x && slowMotionSpeed < 0.999f) {
+                    _ui.update { it.copy(message = "현재 AI 동영상 업스케일과 AI 슬로모션은 각각 별도 작업으로 실행해줘.") }
+                    return
+                }
                 if (videoScheduler.isHdrSource(item.uri)) {
                     _ui.update { it.copy(message = "HDR10/HLG 영상 감지 · 현재 SDR 후처리 경로는 건너뛰고 HDR 원본을 보존했어.") }
                     return
@@ -993,6 +1010,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     nightMode = false,
                     tone = videoTone ?: VideoPostProcessor.toneFor(_ui.value.purpose.name, false),
                     slowMotionSpeed = slowMotionSpeed,
+                    aiUpscale2x = aiUpscale2x,
                 )
                 refreshVideoJobs()
                 _ui.update { it.copy(message = "동영상 색상·선명도 후처리 대기열에 추가됨 · 원본 보존") }
