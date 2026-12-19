@@ -333,8 +333,8 @@ internal class VideoSegmentEncoder(
                                 width = width,
                                 height = height,
                                 aspect = frameAspect,
-                                texelWidth = texelX,
-                                texelHeight = texelY,
+                                texelWidth = sourceTexelX,
+                                texelHeight = sourceTexelY,
                             )
                             val previous = previousSourceFrame
                             if (previous == null) {
@@ -348,8 +348,8 @@ internal class VideoSegmentEncoder(
                                     eglSurface = eglSurface,
                                     filter = filter,
                                     frameAspect = frameAspect,
-                                    texelX = texelX,
-                                    texelY = texelY,
+                                    texelX = outputTexelX,
+                                    texelY = outputTexelY,
                                 )
                                 ++frames
                             } else {
