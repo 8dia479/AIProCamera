@@ -1356,7 +1356,19 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun capture() {
         val state = _ui.value
         if (state.engineState is EngineState.Capturing) return
-        // Night mode and HDR both need multiple frames; they are independent of the shooting purpose.
+        val maximumResolution = state.photoResolution?.let {
+            it in state.capabilities?.maximumResolutionJpegSizes.orEmpty()
+        } == true
+        if (maximumResolution) {
+            if (state.captureRaw) {
+                _ui.update { it.copy(message = "최대 해상도 JPEG 모드에서는 RAW 동시 촬영이 아직 지원되지 않아. RAW를 끄고 촬영해.") }
+                return
+            }
+            if (state.nightMode || state.hdrEnabled) {
+                _ui.update { it.copy(message = "최대 해상도 모드는 단일 JPEG 촬영이야. 야간/HDR 병합을 끄고 촬영해.") }
+                return
+            }
+        }
         if (state.nightMode || state.hdrEnabled) {
             captureMultiFrame(state)
         } else {
@@ -1523,14 +1535,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             processingStatus = ProcessingStatus.ORIGINAL_ONLY.name,
         )
         sink.writeSidecar(record)
-        if (_ui.value.aiAutoEnhance) {
+        val maximumResolution = outcome.format == "JPEG_MAXIMUM_RESOLUTION"
+        if (_ui.value.aiAutoEnhance && !maximumResolution) {
             enhanceQueue.enqueue(record)
         }
         _ui.update {
             it.copy(
                 lastPhotoUri = outcome.primaryUri,
                 message = "저장 완료 · ${outcome.width}×${outcome.height} · ${outcome.processingMillis}ms" +
-                    if (outcome.rawUri != null) " · RAW 함께 저장" else "",
+                    (if (outcome.rawUri != null) " · RAW 함께 저장" else "") +
+                    (if (maximumResolution) " · 최대 해상도 JPEG(프리뷰 복구 완료)" +
+                        if (state.horizonLock) " · 최대 해상도에서는 수평 픽셀 보정 생략" else "" else "") +
+                    (if (maximumResolution && state.aiAutoEnhance) " · 최대 해상도 자동 AI 보정은 미지원" else ""),
             )
         }
     }
