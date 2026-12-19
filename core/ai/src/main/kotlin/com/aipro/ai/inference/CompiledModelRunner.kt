@@ -55,6 +55,7 @@ internal object CompiledModelRunner {
         preferGpu: Boolean,
         threads: Int,
         maskBitmap: Bitmap? = null,
+        secondFrameBitmap: Bitmap? = null,
     ): Result? {
         require(file.isFile) { "모델 파일이 없습니다" }
         require(manifest.inputShape.size >= 4 && manifest.outputShape.size >= 4) {
@@ -151,58 +152,76 @@ internal object CompiledModelRunner {
                 else -> error("지원하지 않는 입력 자료형: $inputType")
             }
 
-            if (maskBitmap != null) {
-                require(manifest.modelTask == ModelTask.OBJECT_REMOVAL) { "마스크 입력은 AI 지우개 모델에서만 사용합니다" }
+            val secondBitmap = maskBitmap ?: secondFrameBitmap
+            if (secondBitmap != null) {
                 require(inputs.size >= 2 && manifest.inputShapes.size >= 2) {
-                    "AI 지우개 모델은 이미지와 마스크, 두 개의 입력 텐서가 필요합니다"
+                    "이 모델은 두 개의 입력 텐서가 필요합니다"
                 }
-                val maskShape = manifest.inputShapes[1]
-                require(maskShape.size >= 4) { "마스크 입력은 NHWC 형상이어야 합니다" }
-                val maskHeight = maskShape[1]
-                val maskWidth = maskShape[2]
-                val maskChannels = maskShape[3]
-                require(maskWidth > 0 && maskHeight > 0 && maskChannels in 1..3) {
-                    "마스크 입력은 1~3채널 NHWC 형상이어야 합니다"
+                val isMaskInput = manifest.modelTask == ModelTask.OBJECT_REMOVAL && maskBitmap != null
+                require(
+                    isMaskInput || (manifest.modelTask == ModelTask.FRAME_INTERPOLATION && secondFrameBitmap != null),
+                ) { "두 번째 입력은 AI 지우개 마스크 또는 프레임 보간용 두 번째 프레임이어야 합니다" }
+                val secondShape = manifest.inputShapes[1]
+                require(secondShape.size >= 4) { "두 번째 입력은 NHWC 형상이어야 합니다" }
+                val secondHeight = secondShape[1]
+                val secondWidth = secondShape[2]
+                val secondChannels = secondShape[3]
+                require(secondWidth > 0 && secondHeight > 0 && secondChannels in 1..3) {
+                    "두 번째 입력은 1~3채널 NHWC 형상이어야 합니다"
                 }
-                val scaledMask = Bitmap.createScaledBitmap(maskBitmap, maskWidth, maskHeight, true)
-                val maskPixels = IntArray(maskWidth * maskHeight)
+                val scaledSecond = Bitmap.createScaledBitmap(secondBitmap, secondWidth, secondHeight, true)
+                val secondPixels = IntArray(secondWidth * secondHeight)
                 try {
-                    scaledMask.getPixels(maskPixels, 0, maskWidth, 0, 0, maskWidth, maskHeight)
+                    scaledSecond.getPixels(secondPixels, 0, secondWidth, 0, 0, secondWidth, secondHeight)
                 } finally {
-                    if (scaledMask !== maskBitmap) scaledMask.recycle()
+                    if (scaledSecond !== secondBitmap) scaledSecond.recycle()
                 }
-                val maskElements = maskWidth * maskHeight * maskChannels
+                val secondElements = secondWidth * secondHeight * secondChannels
                 when {
                     inputType.contains("FLOAT") -> {
-                        val values = FloatArray(maskElements)
+                        val values = FloatArray(secondElements)
                         var index = 0
-                        for (pixel in maskPixels) {
-                            val gray = (
-                                0.2126f * ((pixel shr 16) and 0xFF) +
-                                    0.7152f * ((pixel shr 8) and 0xFF) +
-                                    0.0722f * (pixel and 0xFF)
-                                ) / 255f
-                            repeat(maskChannels) { values[index++] = gray }
+                        for (pixel in secondPixels) {
+                            if (isMaskInput) {
+                                val gray = (
+                                    0.2126f * ((pixel shr 16) and 0xFF) +
+                                        0.7152f * ((pixel shr 8) and 0xFF) +
+                                        0.0722f * (pixel and 0xFF)
+                                    ) / 255f
+                                repeat(secondChannels) { values[index++] = gray }
+                            } else {
+                                for (channel in 0 until secondChannels) {
+                                    values[index++] = channelOf(pixel, channel) / 255f
+                                }
+                            }
                         }
                         inputs[1].writeFloat(values)
                     }
                     inputType.contains("INT8") || inputType.contains("UINT8") -> {
-                        val values = ByteArray(maskElements)
+                        val values = ByteArray(secondElements)
                         var index = 0
-                        for (pixel in maskPixels) {
-                            val gray = (
-                                0.2126f * ((pixel shr 16) and 0xFF) +
-                                    0.7152f * ((pixel shr 8) and 0xFF) +
-                                    0.0722f * (pixel and 0xFF)
-                                ).toInt().coerceIn(0, 255).toByte()
-                            repeat(maskChannels) { values[index++] = gray }
+                        for (pixel in secondPixels) {
+                            if (isMaskInput) {
+                                val gray = (
+                                    0.2126f * ((pixel shr 16) and 0xFF) +
+                                        0.7152f * ((pixel shr 8) and 0xFF) +
+                                        0.0722f * (pixel and 0xFF)
+                                    ).toInt().coerceIn(0, 255).toByte()
+                                repeat(secondChannels) { values[index++] = gray }
+                            } else {
+                                for (channel in 0 until secondChannels) {
+                                    values[index++] = channelOf(pixel, channel).toByte()
+                                }
+                            }
                         }
                         inputs[1].writeInt8(values)
                     }
-                    else -> error("지원하지 않는 마스크 자료형: $inputType")
+                    else -> error("지원하지 않는 두 번째 입력 자료형: $inputType")
                 }
             } else if (manifest.modelTask == ModelTask.OBJECT_REMOVAL) {
                 error("AI 지우개에는 사용자가 그린 마스크가 필요합니다")
+            } else if (manifest.modelTask == ModelTask.FRAME_INTERPOLATION) {
+                error("프레임 보간에는 이전/다음 프레임 두 장이 필요합니다")
             }
 
             compiled.run(inputs, outputs)
