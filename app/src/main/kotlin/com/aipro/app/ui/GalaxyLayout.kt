@@ -465,6 +465,17 @@ private fun ModeRow(state: CameraUiState, vm: CameraViewModel) {
         if (state.mode == CaptureMode.PHOTO) {
             ModeItem("야간", state.nightMode) { vm.toggleNightMode() }
             ModeItem("HDR", state.hdrEnabled) { vm.toggleHdr() }
+            if (state.capabilities?.heifSupported == true) {
+                ModeItem("HEIF", state.stillFormat == com.aipro.camera.engine.StillFormat.HEIF) {
+                    vm.setStillFormat(
+                        if (state.stillFormat == com.aipro.camera.engine.StillFormat.HEIF) {
+                            com.aipro.camera.engine.StillFormat.JPEG
+                        } else {
+                            com.aipro.camera.engine.StillFormat.HEIF
+                        },
+                    )
+                }
+            }
         } else {
             ModeItem("액션", state.actionMode) { vm.toggleActionMode() }
             ModeItem("프리뷰 효과", state.realtimeProcessing) { vm.toggleRealtimeProcessing() }
