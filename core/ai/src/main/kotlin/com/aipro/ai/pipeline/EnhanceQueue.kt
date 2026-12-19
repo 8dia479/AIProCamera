@@ -9,6 +9,7 @@ import com.aipro.common.CaptureRecord
 import com.aipro.common.ProcessingStatus
 import com.aipro.common.ShootingPurpose
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -97,7 +98,7 @@ class EnhanceQueue(
 
     private val mutex = Mutex()
     private var worker: Job? = null
-    private var paused = false
+    @Volatile private var paused = false
     private val jobs = LinkedHashMap<String, CaptureRecord>()
 
     @Volatile private var upscaleFactor: Int = maxUpscale
@@ -246,6 +247,12 @@ class EnhanceQueue(
                             backend = accelerationBackend,
                             requestedUpscaleFactor = if (level == PerformanceGovernor.Level.REDUCED) 1 else upscaleFactor,
                             onProgress = { fraction ->
+                                if (worker?.isActive != true) {
+                                    throw CancellationException("AI 작업이 취소되었습니다")
+                                }
+                                if (paused) {
+                                    throw EnhancementDeferredException("사용자 요청으로 최대 해상도 타일 보정을 일시 보류했어.")
+                                }
                                 if (fraction < 1f && governor.level() == PerformanceGovernor.Level.PAUSED) {
                                     throw EnhancementDeferredException("발열/배터리 보호로 최대 해상도 타일 보정을 일시 보류했어. 온도가 내려가면 다시 처리해.")
                                 }
@@ -300,15 +307,16 @@ class EnhanceQueue(
             }
             AiproLog.i("Queue", "job ${record.id} enhanced :: ${completed.steps.joinToString()}")
         } catch (t: Throwable) {
-            if (t is EnhancementDeferredException) {
+            if (t is EnhancementDeferredException || t is CancellationException) {
                 val queued = record.copy(
                     processingStatus = ProcessingStatus.QUEUED.name,
                     processingError = t.message,
                 )
                 runCatching { store.save(queued) }
                 mutex.withLock { jobs[record.id] = queued }
-                _state.update { it.copy(currentId = null, progress = 0f, message = t.message) }
-                AiproLog.i("Queue", "job ${record.id} deferred by thermal/battery governor")
+                _state.update { it.copy(currentId = null, progress = 0f, message = t.message ?: "AI 작업 보류") }
+                AiproLog.i("Queue", "job ${record.id} deferred or cancelled at a tile boundary")
+                if (t is CancellationException) throw t
             } else {
                 AiproLog.e("Queue", "job ${record.id} failed", t)
                 val failed = record.copy(
