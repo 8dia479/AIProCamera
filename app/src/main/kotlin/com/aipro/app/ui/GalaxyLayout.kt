@@ -117,9 +117,73 @@ fun GalaxyFlexLayout(
         }
         HingeBar(hingeDegrees)
         Box(modifier = Modifier.weight(0.48f).fillMaxWidth().background(Color.Black)) {
+            FlexQuickPanel(state, vm, Modifier.align(Alignment.TopCenter))
             GalaxyBottomControls(state = state, vm = vm, compact = compact, modifier = Modifier.align(Alignment.BottomCenter))
         }
     }
+}
+
+@Composable
+private fun FlexQuickPanel(state: CameraUiState, vm: CameraViewModel, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (state.mode == CaptureMode.VIDEO) {
+                    "${state.videoResolution?.width ?: 0}×${state.videoResolution?.height ?: 0} · ${state.videoFps}fps"
+                } else {
+                    "${state.photoResolution?.width ?: 0}×${state.photoResolution?.height ?: 0} · 사진"
+                },
+                color = GalaxyYellow,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                if (state.mode == CaptureMode.VIDEO) {
+                    if (state.capabilities?.videoStabilizationModes?.contains(1) == true) "EIS 기본" else "기본 손떨림 보정"
+                } else "빠른 센서 수평",
+                color = Color(0xFFCCCCCC),
+                fontSize = 10.sp,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlexQuickAction("프로", state.showProPanel) { vm.toggleProPanel() }
+            FlexQuickAction("AI 편집", state.showAiSheet) { vm.setAiSheetVisible(true) }
+            FlexQuickAction("수평 잠금", state.horizonLock) { vm.toggleHorizonLock() }
+            if (state.mode == CaptureMode.VIDEO) FlexQuickAction("액션", state.actionMode) { vm.toggleActionMode() }
+        }
+        Text(
+            if (state.mode == CaptureMode.VIDEO) {
+                "액션 모드: 센서 추적 크롭 · 출력 해상도 고정"
+            } else {
+                "센서 수평 보정 · 사진 촬영 시에도 최신 센서 각도 사용"
+            },
+            color = Color(0xFF999999),
+            fontSize = 9.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun FlexQuickAction(label: String, active: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (active) GalaxyYellow else Color.White,
+        fontSize = 11.sp,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+        modifier = Modifier
+            .background(if (active) Color(0x332F80ED) else Color(0x22222222), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    )
 }
 
 /** Preview + grid + horizon level, framed to the selected ratio. */
