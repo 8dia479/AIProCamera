@@ -549,6 +549,7 @@ internal class VideoSegmentEncoder(
 
     companion object {
         private const val TAG = "VideoSegment"
+        private const val MAX_AI_SLOW_MOTION_PIXELS = 2_073_600L
 
         /** Reads the video geometry/rotation/duration without decoding anything. */
         fun probe(context: Context, uri: Uri): SourceInfo? = runCatching {
