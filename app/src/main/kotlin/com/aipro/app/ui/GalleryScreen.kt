@@ -113,7 +113,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var shadows by remember(selected.uri) { mutableFloatStateOf(0f) }
             var highlights by remember(selected.uri) { mutableFloatStateOf(0f) }
             var gamma by remember(selected.uri) { mutableFloatStateOf(1f) }
-            var showProGrade by remember(selected.uri) { mutableStateOf(false) }
+            var showProGrade by remember(selected.uri) { mutableStateOf(selected.flatLogStyle) }
             var exposureEv by remember(selected.uri) { mutableFloatStateOf(0f) }
             var blackPoint by remember(selected.uri) { mutableFloatStateOf(0f) }
             var whitePoint by remember(selected.uri) { mutableFloatStateOf(1f) }
@@ -132,7 +132,8 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var videoUpscale2x by remember(selected.uri) { mutableStateOf(false) }
             var photoAiMood by remember(selected.uri) { mutableStateOf(ShootingPurpose.AUTO) }
             var videoDeblur by remember(selected.uri) { mutableStateOf(false) }
-            var videoAutoTone by remember(selected.uri) { mutableStateOf(true) }
+            var videoAutoTone by remember(selected.uri) { mutableStateOf(!selected.flatLogStyle && !selected.hdrSource) }
+            val restrictedMaster = selected.flatLogStyle || selected.hdrSource
             var eraseMode by remember(selected.uri) { mutableStateOf(false) }
             val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
             var eraseViewportWidth by remember(selected.uri) { mutableFloatStateOf(0f) }
@@ -156,6 +157,18 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
             )
             if (selected.type == GalleryMediaType.VIDEO) {
+                if (restrictedMaster) {
+                    Text(
+                        if (selected.hdrSource) {
+                            "HDR 원본 · 현재 편집 파이프라인은 SDR만 출력해. HDR 원본을 보존하고 SDR 변환 편집을 잠갔어."
+                        } else {
+                            "Flat/LOG 스타일 원본 · Pro 색상 보정만 허용. 자동 톤·슬로모션·AI 업스케일·디블러는 잠김."
+                        },
+                        color = Color(0xFFFFD166),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                } else {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -250,6 +263,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                         fontSize = 9.sp,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                     )
+                }
                 }
             }
             if (selected.type == GalleryMediaType.PHOTO) {
@@ -346,22 +360,33 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                     EditorSlider("색온도", temperature, -1f..1f) { temperature = it }
                 }
             } else {
-                EditorSlider("노출", brightness, -0.3f..0.3f) { brightness = it }
-                EditorSlider("대비", contrast, 0.5f..1.8f) { contrast = it }
-                EditorSlider("채도", saturation, 0f..2f) { saturation = it }
-                EditorSlider("선명도", sharpen, 0f..1.5f) { sharpen = it }
-                EditorSlider("색온도", temperature, -1f..1f) { temperature = it }
-                EditorSlider("그림자", shadows, -1f..1f) { shadows = it }
-                EditorSlider("하이라이트", highlights, -1f..1f) { highlights = it }
-                EditorSlider("감마", gamma, 0.5f..2f) { gamma = it }
-                Text(
-                    if (showProGrade) "Pro 컬러 옵션 닫기" else "Pro 컬러 보정",
-                    color = Color(0xFFFFD166),
-                    fontSize = 11.sp,
-                    modifier = Modifier.clickable { showProGrade = !showProGrade }
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
-                )
-                if (showProGrade) {
+                if (!selected.flatLogStyle) {
+                    EditorSlider("노출", brightness, -0.3f..0.3f) { brightness = it }
+                    EditorSlider("대비", contrast, 0.5f..1.8f) { contrast = it }
+                    EditorSlider("채도", saturation, 0f..2f) { saturation = it }
+                    EditorSlider("선명도", sharpen, 0f..1.5f) { sharpen = it }
+                    EditorSlider("색온도", temperature, -1f..1f) { temperature = it }
+                    EditorSlider("그림자", shadows, -1f..1f) { shadows = it }
+                    EditorSlider("하이라이트", highlights, -1f..1f) { highlights = it }
+                    EditorSlider("감마", gamma, 0.5f..2f) { gamma = it }
+                } else {
+                    Text(
+                        "Flat/LOG 스타일 원본: Pro 색상 보정 도구만 사용 가능",
+                        color = Color(0xFFFFD166),
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                if (!selected.flatLogStyle) {
+                    Text(
+                        if (showProGrade) "Pro 컬러 옵션 닫기" else "Pro 컬러 보정",
+                        color = Color(0xFFFFD166),
+                        fontSize = 11.sp,
+                        modifier = Modifier.clickable { showProGrade = !showProGrade }
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                    )
+                }
+                if (showProGrade || selected.flatLogStyle) {
                     EditorSlider("노출 EV", exposureEv, -4f..4f) { exposureEv = it }
                     EditorSlider("블랙 레벨", blackPoint, 0f..0.35f) { blackPoint = it }
                     EditorSlider("화이트 레벨", whitePoint, 0.65f..1f) { whitePoint = it }
@@ -395,6 +420,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                         } else {
                             vm.enhanceGalleryItem(
                                 selected,
+                                isProGrade = selected.flatLogStyle,
                                 VideoTone(
                                     contrast = contrast,
                                     saturation = saturation,
@@ -427,9 +453,11 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                         }
                     },
                     enabled = selected.type == GalleryMediaType.PHOTO ||
-                        (slowMotionSpeed >= 0.999f || vm.isFrameInterpolationReady()) &&
-                        (!videoUpscale2x || vm.isVideoUpscaleReady()) &&
-                        (!videoDeblur || vm.isVideoDeblurReady()),
+                        (selected.flatLogStyle && !selected.hdrSource) ||
+                        (!selected.hdrSource &&
+                            (slowMotionSpeed >= 0.999f || vm.isFrameInterpolationReady()) &&
+                            (!videoUpscale2x || vm.isVideoUpscaleReady()) &&
+                            (!videoDeblur || vm.isVideoDeblurReady())),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
@@ -437,21 +465,23 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                         else "수동 보정 저장",
                     )
                 }
-                Button(
-                    onClick = {
-                        vm.enhanceGalleryItem(
-                            selected,
-                            photoPurpose = if (selected.type == GalleryMediaType.PHOTO) photoAiMood else null,
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (selected.type == GalleryMediaType.PHOTO) "AI 분위기 보정" else "기본 보정")
+                if (!selected.flatLogStyle && !selected.hdrSource) {
+                    Button(
+                        onClick = {
+                            vm.enhanceGalleryItem(
+                                selected,
+                                photoPurpose = if (selected.type == GalleryMediaType.PHOTO) photoAiMood else null,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (selected.type == GalleryMediaType.PHOTO) "AI 분위기 보정" else "기본 보정")
+                    }
                 }
             }
             Text(
                 "원본은 그대로 보존됩니다. 사진은 현재 앱이 지원하는 크기(긴 변 최대 4096px)로 수동 색보정 사본을 만들고, " +
-                    "동영상은 GPU 셰이더로 SDR 색조를 렌더링합니다. AI 복원은 설치된 모델에 따라 달라집니다.",
+                    "원본은 보존되고 결과가 별도 저장됩니다. Flat/LOG는 Pro 색보정만, HDR은 현재 SDR 편집을 잠급니다.",
                 color = Color(0xFF999999),
                 fontSize = 9.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
