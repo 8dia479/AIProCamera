@@ -3,6 +3,7 @@ package com.aipro.ai.inference
 import android.content.Context
 import android.graphics.Bitmap
 import com.aipro.ai.model.ModelManifest
+import com.aipro.ai.model.ModelTask
 import com.aipro.common.AiproLog
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.BuiltinNpuAcceleratorProvider
@@ -20,23 +21,22 @@ internal object CompiledModelRunner {
 
     data class Result(val bitmap: Bitmap, val accelerator: Accelerator)
 
-    @Volatile
-    private var sharedEnvironment: Environment? = null
+    // GPU-only and NPU-provider environments must not share a cache slot. Creating the GPU
+    // environment first without the Qualcomm provider used to make later NPU probes reuse it.
+    @Volatile private var gpuEnvironment: Environment? = null
+    @Volatile private var npuEnvironment: Environment? = null
 
     @Synchronized
     private fun environment(context: Context, useNpu: Boolean): Environment {
-        sharedEnvironment?.let { return it }
         val app = context.applicationContext
-        val env = if (useNpu) {
-            // LiteRT's Qualcomm compiler plugin dispatches through the QAIRT shared libraries.
+        if (useNpu) {
+            npuEnvironment?.let { return it }
             System.loadLibrary("QnnSystem")
             System.loadLibrary("QnnHtp")
-            Environment.create(app, BuiltinNpuAcceleratorProvider(app))
-        } else {
-            Environment.create(app)
+            return Environment.create(app, BuiltinNpuAcceleratorProvider(app)).also { npuEnvironment = it }
         }
-        sharedEnvironment = env
-        return env
+        gpuEnvironment?.let { return it }
+        return Environment.create(app).also { gpuEnvironment = it }
     }
 
     fun availableAccelerators(context: Context, useNpu: Boolean): Set<String> {
@@ -175,7 +175,18 @@ internal object CompiledModelRunner {
             }
 
             val produced = Bitmap.createBitmap(outputPixels, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-            val output = if (outputWidth == bitmap.width && outputHeight == bitmap.height) {
+            val output = if (manifest.modelTask == ModelTask.SUPER_RESOLUTION &&
+                (outputWidth > inputWidth || outputHeight > inputHeight)
+            ) {
+                // Preserve the model's spatial scale. Map the fixed model-tensor scale back to
+                // the source image's aspect ratio instead of shrinking SR output to input size.
+                val scaleX = outputWidth.toFloat() / inputWidth.toFloat()
+                val scaleY = outputHeight.toFloat() / inputHeight.toFloat()
+                val targetWidth = (bitmap.width * scaleX).toInt().coerceAtLeast(1)
+                val targetHeight = (bitmap.height * scaleY).toInt().coerceAtLeast(1)
+                if (produced.width == targetWidth && produced.height == targetHeight) produced
+                else Bitmap.createScaledBitmap(produced, targetWidth, targetHeight, true).also { produced.recycle() }
+            } else if (outputWidth == bitmap.width && outputHeight == bitmap.height) {
                 produced
             } else {
                 Bitmap.createScaledBitmap(produced, bitmap.width, bitmap.height, true).also { produced.recycle() }
