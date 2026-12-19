@@ -39,6 +39,8 @@ internal class VideoSegmentEncoder(
     private val horizonRollDegrees: Float = 0f,
     private val horizonSamples: List<HorizonSample> = emptyList(),
     private val frameRate: Int = 30,
+    private val slowMotionSpeed: Float = 1.0f,
+    private val frameInterpolator: ((previous: android.graphics.Bitmap, next: android.graphics.Bitmap, fraction: Float) -> android.graphics.Bitmap?)? = null,
 ) {
 
     data class SegmentResult(
@@ -398,14 +400,17 @@ internal class VideoSegmentEncoder(
                     transfer == MediaFormat.COLOR_TRANSFER_HLG ||
                     profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
                     profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
-                SourceInfo(width, height, ((rotation % 360) + 360) % 360, duration, isHdr)
+                val fps = if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    format.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(1, 240)
+                } else 30
+                SourceInfo(width, height, ((rotation % 360) + 360) % 360, duration, isHdr, fps)
             } finally {
                 extractor.release()
             }
         }.onFailure { AiproLog.e(TAG, "소스 분석 실패", it) }.getOrNull()
     }
 
-    data class SourceInfo(val width: Int, val height: Int, val rotationDegrees: Int, val durationUs: Long, val isHdr: Boolean = false)
+    data class SourceInfo(val width: Int, val height: Int, val rotationDegrees: Int, val durationUs: Long, val isHdr: Boolean = false, val frameRate: Int = 30)
 }
 
 /** SurfaceTexture wrapper that lets the transcode loop wait for the next decoded frame. */
