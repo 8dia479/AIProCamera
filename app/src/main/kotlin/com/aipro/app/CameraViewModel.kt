@@ -24,6 +24,7 @@ import com.aipro.camera.video.VideoJob
 import com.aipro.camera.video.HorizonSample
 import com.aipro.camera.video.VideoPostProcessor
 import com.aipro.camera.video.VideoTone
+import com.aipro.camera.video.CubeLutParser
 import com.aipro.camera.stabilizer.HorizonLockController
 import com.aipro.app.video.VideoEnhanceScheduler
 import android.view.Surface
@@ -57,6 +58,7 @@ import com.aipro.app.ui.SettingsStore
 import com.aipro.storage.MediaStoreSink
 import android.net.Uri
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.content.ContentUris
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,11 +70,17 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
+import java.io.File
 
 enum class GalleryMediaType { PHOTO, VIDEO }
 
 data class EraseMaskPoint(val x: Float, val y: Float)
 data class EraseMaskStroke(val points: List<EraseMaskPoint>)
+
+data class VideoLutOption(
+    val displayName: String,
+    val path: String,
+)
 
 data class GalleryItem(
     val uri: String,
@@ -146,6 +154,8 @@ data class CameraUiState(
     val galleryItems: List<GalleryItem> = emptyList(),
     val selectedGalleryItem: GalleryItem? = null,
     val coverFillPreview: Boolean = true,
+    val installedVideoLuts: List<VideoLutOption> = emptyList(),
+    val selectedVideoLutPath: String? = null,
 )
 
 class CameraViewModel(app: Application) : AndroidViewModel(app) {
@@ -193,6 +203,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         settings.lastAspectRatio
             ?.let { name -> runCatching { AspectRatioOption.valueOf(name) }.getOrNull() }
             ?.let { controller.setAspectRatio(it) }
+        refreshVideoLuts()
         _ui.update {
             it.copy(
                 uiStyle = style,
@@ -681,6 +692,118 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun closeGallery() = _ui.update { it.copy(showGallery = false, selectedGalleryItem = null) }
 
     fun selectGalleryItem(item: GalleryItem?) = _ui.update { it.copy(selectedGalleryItem = item) }
+
+    private fun videoLutDirectory(): File =
+        File(getApplication<Application>().filesDir, "video-luts").apply { mkdirs() }
+
+    /** Reload installed LUT files and restore the selected file path across app restarts. */
+    fun refreshVideoLuts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val installed = runCatching {
+                videoLutDirectory().listFiles()
+                    .orEmpty()
+                    .filter { it.isFile && it.extension.equals("cube", ignoreCase = true) }
+                    .sortedBy { it.name.lowercase() }
+                    .map { file -> VideoLutOption(file.name, file.absolutePath) }
+            }.getOrDefault(emptyList())
+            val preferences = getApplication<Application>()
+                .getSharedPreferences("video-lut-settings", android.content.Context.MODE_PRIVATE)
+            val remembered = preferences.getString("selected_path", null)
+            val selected = remembered?.takeIf { path -> installed.any { it.path == path } }
+            withContext(Dispatchers.Main) {
+                _ui.update {
+                    it.copy(
+                        installedVideoLuts = installed,
+                        selectedVideoLutPath = selected,
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectVideoLut(path: String?) {
+        val state = _ui.value
+        if (path != null && state.installedVideoLuts.none { it.path == path }) return
+        getApplication<Application>()
+            .getSharedPreferences("video-lut-settings", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("selected_path", path)
+            .apply()
+        _ui.update { it.copy(selectedVideoLutPath = path) }
+    }
+
+    /** Imports and validates a standard 3D .cube LUT into app-private persistent storage. */
+    fun importVideoLut(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val context = getApplication<Application>()
+                    val displayName = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "Imported.cube"
+                    require(displayName.endsWith(".cube", ignoreCase = true)) {
+                        "3D LUT .cube 파일만 가져올 수 있어."
+                    }
+                    val safeName = displayName
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        .take(80)
+                        .ifBlank { "Imported.cube" }
+                    val destination = File(
+                        videoLutDirectory(),
+                        "${System.currentTimeMillis()}_$safeName",
+                    )
+                    try {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("선택한 LUT 파일을 열 수 없어.")
+                        input.use { source ->
+                            destination.outputStream().use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val count = source.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= 16L * 1024L * 1024L) { "LUT 파일은 16MB 이하만 지원해." }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        val parsed = CubeLutParser.parse(destination)
+                        VideoLutOption(
+                            displayName = "$safeName · ${parsed.size}³",
+                            path = destination.absolutePath,
+                        )
+                    } catch (error: Throwable) {
+                        destination.delete()
+                        throw error
+                    }
+                }
+            }.onSuccess { option ->
+                val installed = _ui.value.installedVideoLuts + option
+                getApplication<Application>()
+                    .getSharedPreferences("video-lut-settings", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("selected_path", option.path)
+                    .apply()
+                _ui.update {
+                    it.copy(
+                        installedVideoLuts = installed,
+                        selectedVideoLutPath = option.path,
+                        message = "3D LUT 가져오기 완료 · ${option.displayName}",
+                    )
+                }
+            }.onFailure { error ->
+                AiproLog.e("Gallery", "video LUT import failed", error)
+                _ui.update { it.copy(message = "LUT 가져오기 실패: ${error.message}") }
+            }
+        }
+    }
 
     private fun queryAppGallery(): List<GalleryItem> {
         val resolver = getApplication<Application>().contentResolver
