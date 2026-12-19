@@ -38,6 +38,7 @@ class VideoSuperResolutionRunner(
             preferNpu = backend == AccelerationBackend.NPU_QNN,
             preferGpu = backend != AccelerationBackend.CPU_XNNPACK,
             threads = threads,
+            maxOutputScale = 2,
         )?.bitmap ?: return null
         val targetWidth = source.width * 2
         val targetHeight = source.height * 2
