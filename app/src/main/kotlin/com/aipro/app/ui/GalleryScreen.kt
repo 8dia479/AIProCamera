@@ -112,6 +112,21 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var shadows by remember(selected.uri) { mutableFloatStateOf(0f) }
             var highlights by remember(selected.uri) { mutableFloatStateOf(0f) }
             var gamma by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var showProGrade by remember(selected.uri) { mutableStateOf(false) }
+            var exposureEv by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var blackPoint by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var whitePoint by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var hueShift by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var vibrance by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var liftRed by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var liftGreen by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var liftBlue by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var gammaRed by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var gammaGreen by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var gammaBlue by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var gainRed by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var gainGreen by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var gainBlue by remember(selected.uri) { mutableFloatStateOf(1f) }
             var slowMotionSpeed by remember(selected.uri) { mutableFloatStateOf(1.0f) }
             var videoUpscale2x by remember(selected.uri) { mutableStateOf(false) }
             var videoDeblur by remember(selected.uri) { mutableStateOf(false) }
@@ -293,6 +308,35 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                 EditorSlider("그림자", shadows, -1f..1f) { shadows = it }
                 EditorSlider("하이라이트", highlights, -1f..1f) { highlights = it }
                 EditorSlider("감마", gamma, 0.5f..2f) { gamma = it }
+                Text(
+                    if (showProGrade) "Pro 컬러 옵션 닫기" else "Pro 컬러 보정",
+                    color = Color(0xFFFFD166),
+                    fontSize = 11.sp,
+                    modifier = Modifier.clickable { showProGrade = !showProGrade }
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                )
+                if (showProGrade) {
+                    EditorSlider("노출 EV", exposureEv, -4f..4f) { exposureEv = it }
+                    EditorSlider("블랙 레벨", blackPoint, 0f..0.35f) { blackPoint = it }
+                    EditorSlider("화이트 레벨", whitePoint, 0.65f..1f) { whitePoint = it }
+                    EditorSlider("색상 각도", hueShift, -180f..180f) { hueShift = it }
+                    EditorSlider("비브런스", vibrance, -1f..1f) { vibrance = it }
+                    Text("Lift · 그림자 RGB", color = Color(0xFFCCCCCC), fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 5.dp))
+                    EditorSlider("Lift R", liftRed, -0.25f..0.25f) { liftRed = it }
+                    EditorSlider("Lift G", liftGreen, -0.25f..0.25f) { liftGreen = it }
+                    EditorSlider("Lift B", liftBlue, -0.25f..0.25f) { liftBlue = it }
+                    Text("Gamma · 중간톤 RGB", color = Color(0xFFCCCCCC), fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 5.dp))
+                    EditorSlider("Gamma R", gammaRed, 0.5f..2f) { gammaRed = it }
+                    EditorSlider("Gamma G", gammaGreen, 0.5f..2f) { gammaGreen = it }
+                    EditorSlider("Gamma B", gammaBlue, 0.5f..2f) { gammaBlue = it }
+                    Text("Gain · 하이라이트 RGB", color = Color(0xFFCCCCCC), fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 14.dp, top = 5.dp))
+                    EditorSlider("Gain R", gainRed, 0.5f..1.8f) { gainRed = it }
+                    EditorSlider("Gain G", gainGreen, 0.5f..1.8f) { gainGreen = it }
+                    EditorSlider("Gain B", gainBlue, 0.5f..1.8f) { gainBlue = it }
+                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -314,6 +358,20 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                                     shadows = shadows,
                                     highlights = highlights,
                                     gamma = gamma,
+                                    exposureEv = exposureEv,
+                                    blackPoint = blackPoint,
+                                    whitePoint = whitePoint,
+                                    hueShift = hueShift,
+                                    vibrance = vibrance,
+                                    liftRed = liftRed,
+                                    liftGreen = liftGreen,
+                                    liftBlue = liftBlue,
+                                    gammaRed = gammaRed,
+                                    gammaGreen = gammaGreen,
+                                    gammaBlue = gammaBlue,
+                                    gainRed = gainRed,
+                                    gainGreen = gainGreen,
+                                    gainBlue = gainBlue,
                                 ),
                                 slowMotionSpeed = slowMotionSpeed,
                                 aiUpscale2x = videoUpscale2x,
