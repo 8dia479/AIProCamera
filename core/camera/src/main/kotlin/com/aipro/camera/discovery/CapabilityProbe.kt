@@ -2,6 +2,7 @@ package com.aipro.camera.discovery
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.util.Range
 import android.util.Size
@@ -62,6 +63,35 @@ object CapabilityProbe {
             map?.getOutputSizes(android.graphics.ImageFormat.JPEG_R).isNullOrEmpty() == false
         }.getOrDefault(false)
 
+        val highSpeedFpsBySize = map?.highSpeedVideoSizes?.associate { highSpeedSize ->
+            val key = "${highSpeedSize.width}x${highSpeedSize.height}"
+            val fps = runCatching {
+                map.getHighSpeedVideoFpsRangesFor(highSpeedSize)
+                    .flatMap { range -> listOf(range.lower, range.upper) }
+                    .filter { it >= 120 }
+                    .distinct()
+                    .sorted()
+            }.getOrDefault(emptyList())
+            key to fps
+        } ?: emptyMap()
+        val dynamicRangeProfiles = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES)
+                    ?.supportedProfiles
+                    ?.map { profile ->
+                        when (profile) {
+                            DynamicRangeProfiles.STANDARD -> "SDR"
+                            DynamicRangeProfiles.HLG10 -> "HLG10"
+                            DynamicRangeProfiles.HDR10 -> "HDR10"
+                            DynamicRangeProfiles.HDR10_PLUS -> "HDR10_PLUS"
+                            else -> "PROFILE_$profile"
+                        }
+                    }
+                    ?.sorted()
+                    ?: emptyList()
+            }.getOrDefault(emptyList())
+        } else emptyList()
+
         val stabilizationModes = characteristics.get(
             CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
         )?.toList() ?: emptyList()
@@ -109,6 +139,8 @@ object CapabilityProbe {
                 ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
             maxVideoFps = maxFps,
             highSpeedVideoSizes = map?.getHighSpeedVideoSizes()?.map { it.toInfo() } ?: emptyList(),
+            highSpeedFpsBySize = highSpeedFpsBySize,
+            dynamicRangeProfiles = dynamicRangeProfiles,
             flashAvailable = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
             logicalMultiCamera = capabilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA),
             physicalCameraIds = characteristics.physicalCameraIds.toList(),
