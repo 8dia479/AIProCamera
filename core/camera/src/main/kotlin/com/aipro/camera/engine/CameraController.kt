@@ -189,6 +189,10 @@ class CameraController(context: Context) {
         // Their fixed high-speed burst path keeps recording stable; sensor-driven crop resumes
         // for regular frame rates.
         if (!actionMode || mode != CaptureMode.VIDEO || recordingHighSpeed) return
+        // Do not stack our sensor-driven crop updates on top of Camera2 EIS. The two
+        // independent correction loops fight each other and create visible shake.
+        val stabilizationModes = characteristics?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (stabilizationModes?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) return
         if (!pitchDegrees.isFinite() || !yawDegrees.isFinite()) return
         if (!actionReferenceSet) {
             actionReferencePitch = pitchDegrees
@@ -1106,10 +1110,17 @@ class CameraController(context: Context) {
                 if (targetRange != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetRange)
             }
         }
-        if (actionMode && !recordingHighSpeed) {
-            applyActionCrop(builder, characteristics)
-        } else if (actionMode) {
-            applyZoom(builder, manual.zoomRatio * actionCropZoom(), characteristics)
+        if (actionMode) {
+            val eisAvailable = !recordingHighSpeed &&
+                characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                    ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+            if (eisAvailable || recordingHighSpeed) {
+                // EIS already tracks motion; keep only the fixed safety crop instead of
+                // applying a second, competing sensor-driven crop.
+                applyZoom(builder, manual.zoomRatio * actionCropZoom(), characteristics)
+            } else {
+                applyActionCrop(builder, characteristics)
+            }
         }
         return builder.build()
     }
