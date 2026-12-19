@@ -128,7 +128,28 @@ fun CameraPreview(
                 val view = textureView ?: return@LaunchedEffect
                 applier.transform?.invoke(view)
                 val applyRoll: (Float) -> Unit = { roll ->
-                    view.rotation = PreviewMath.levelingRotation(roll, geometry?.mirrored == true)
+                    val current = latestGeometry
+                    val mirrored = current?.mirrored == true
+                    val baseRotation = (current?.rotationDegrees ?: 0) + (latestOffset ?: 0)
+                    val leveling = PreviewMath.levelingRotation(roll, mirrored)
+                    val normalScale = PreviewMath.coverScale(
+                        current?.bufferWidth?.toFloat() ?: view.width.toFloat(),
+                        current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
+                        view.width.toFloat(),
+                        view.height.toFloat(),
+                        baseRotation.toFloat(),
+                    )
+                    val leveledScale = PreviewMath.coverScale(
+                        current?.bufferWidth?.toFloat() ?: view.width.toFloat(),
+                        current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
+                        view.width.toFloat(),
+                        view.height.toFloat(),
+                        baseRotation + leveling,
+                    )
+                    val fillScale = (leveledScale / normalScale.coerceAtLeast(0.001f)).coerceIn(1f, 2.5f)
+                    view.rotation = leveling
+                    view.scaleX = (if (mirrored) -1f else 1f) * fillScale
+                    view.scaleY = fillScale
                 }
                 if (rollDegrees == null) {
                     applyRoll(0f)
