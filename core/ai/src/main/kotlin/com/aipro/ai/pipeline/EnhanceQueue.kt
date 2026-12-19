@@ -50,6 +50,8 @@ interface AiJobStore {
     fun save(record: CaptureRecord)
 }
 
+private class EnhancementDeferredException(message: String) : IllegalStateException(message)
+
 data class QueueItem(
     val id: String,
     val label: String,
@@ -244,6 +246,9 @@ class EnhanceQueue(
                             backend = accelerationBackend,
                             requestedUpscaleFactor = if (level == PerformanceGovernor.Level.REDUCED) 1 else upscaleFactor,
                             onProgress = { fraction ->
+                                if (fraction < 1f && governor.level() == PerformanceGovernor.Level.PAUSED) {
+                                    throw EnhancementDeferredException("발열/배터리 보호로 최대 해상도 타일 보정을 일시 보류했어. 온도가 내려가면 다시 처리해.")
+                                }
                                 _state.update {
                                     it.copy(
                                         progress = 0.25f + fraction.coerceIn(0f, 1f) * 0.55f,
@@ -295,14 +300,25 @@ class EnhanceQueue(
             }
             AiproLog.i("Queue", "job ${record.id} enhanced :: ${completed.steps.joinToString()}")
         } catch (t: Throwable) {
-            AiproLog.e("Queue", "job ${record.id} failed", t)
-            val failed = record.copy(
-                processingStatus = ProcessingStatus.FAILED.name,
-                processingError = t.message ?: t::class.java.simpleName,
-            )
-            runCatching { store.save(failed) }
-            mutex.withLock { jobs[record.id] = failed }
-            _state.update { it.copy(currentId = null, progress = 0f, message = "보정 실패: ${t.message}") }
+            if (t is EnhancementDeferredException) {
+                val queued = record.copy(
+                    processingStatus = ProcessingStatus.QUEUED.name,
+                    processingError = t.message,
+                )
+                runCatching { store.save(queued) }
+                mutex.withLock { jobs[record.id] = queued }
+                _state.update { it.copy(currentId = null, progress = 0f, message = t.message) }
+                AiproLog.i("Queue", "job ${record.id} deferred by thermal/battery governor")
+            } else {
+                AiproLog.e("Queue", "job ${record.id} failed", t)
+                val failed = record.copy(
+                    processingStatus = ProcessingStatus.FAILED.name,
+                    processingError = t.message ?: t::class.java.simpleName,
+                )
+                runCatching { store.save(failed) }
+                mutex.withLock { jobs[record.id] = failed }
+                _state.update { it.copy(currentId = null, progress = 0f, message = "보정 실패: ${t.message}") }
+            }
         } finally {
             enhancement?.bitmap?.let { bitmap -> runCatching { bitmap.recycle() } }
             inputBitmap?.let { input ->
