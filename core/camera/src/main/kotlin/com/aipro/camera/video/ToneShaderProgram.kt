@@ -17,6 +17,12 @@ data class VideoTone(
     val saturation: Float = 1.0f,
     val sharpen: Float = 0.30f,
     val denoise: Float = 0.0f,
+    val brightness: Float = 0.0f,
+    val temperature: Float = 0.0f,
+    val tint: Float = 0.0f,
+    val shadows: Float = 0.0f,
+    val highlights: Float = 0.0f,
+    val gamma: Float = 1.0f,
 )
 
 /**
@@ -38,6 +44,12 @@ class ToneShaderProgram {
     private var saturationLocation = 0
     private var sharpenLocation = 0
     private var texelLocation = 0
+    private var brightnessLocation = 0
+    private var temperatureLocation = 0
+    private var tintLocation = 0
+    private var shadowsLocation = 0
+    private var highlightsLocation = 0
+    private var gammaLocation = 0
     private var aPosition = 0
     private var aTexCoord = 0
 
@@ -78,6 +90,12 @@ class ToneShaderProgram {
         saturationLocation = GLES20.glGetUniformLocation(program, "uSaturation")
         sharpenLocation = GLES20.glGetUniformLocation(program, "uSharpen")
         texelLocation = GLES20.glGetUniformLocation(program, "uTexelSize")
+        brightnessLocation = GLES20.glGetUniformLocation(program, "uBrightness")
+        temperatureLocation = GLES20.glGetUniformLocation(program, "uTemperature")
+        tintLocation = GLES20.glGetUniformLocation(program, "uTint")
+        shadowsLocation = GLES20.glGetUniformLocation(program, "uShadows")
+        highlightsLocation = GLES20.glGetUniformLocation(program, "uHighlights")
+        gammaLocation = GLES20.glGetUniformLocation(program, "uGamma")
         return true
     }
 
@@ -110,6 +128,12 @@ class ToneShaderProgram {
         GLES20.glUniform1f(saturationLocation, tone.saturation.coerceIn(0f, 2f))
         GLES20.glUniform1f(sharpenLocation, tone.sharpen.coerceIn(0f, 1.5f))
         GLES20.glUniform2f(texelLocation, texelWidth, texelHeight)
+        GLES20.glUniform1f(brightnessLocation, tone.brightness.coerceIn(-0.5f, 0.5f))
+        GLES20.glUniform1f(temperatureLocation, tone.temperature.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(tintLocation, tone.tint.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(shadowsLocation, tone.shadows.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(highlightsLocation, tone.highlights.coerceIn(-1f, 1f))
+        GLES20.glUniform1f(gammaLocation, tone.gamma.coerceIn(0.5f, 2f))
 
         vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(aPosition)
@@ -185,12 +209,29 @@ class ToneShaderProgram {
             uniform float uSaturation;
             uniform float uSharpen;
             uniform vec2 uTexelSize;
+            uniform float uBrightness;
+            uniform float uTemperature;
+            uniform float uTint;
+            uniform float uShadows;
+            uniform float uHighlights;
+            uniform float uGamma;
             varying vec2 vTexCoord;
 
             vec3 rgbAt(vec2 uv) { return texture2D(uTexture, uv).rgb; }
 
             void main() {
                 vec3 c = rgbAt(vTexCoord);
+                c += vec3(uBrightness);
+                c.r += uTemperature * 0.08;
+                c.b -= uTemperature * 0.08;
+                c.g += uTint * 0.04;
+
+                // Shadows and highlights are shaped separately before the global contrast curve.
+                float initialLuma = dot(c, vec3(0.299, 0.587, 0.114));
+                float shadowMask = pow(1.0 - clamp(initialLuma, 0.0, 1.0), 2.0);
+                float highlightMask = pow(clamp(initialLuma, 0.0, 1.0), 2.0);
+                c += uShadows * shadowMask * 0.22;
+                c += uHighlights * highlightMask * 0.18;
 
                 // Contrast stretch: remap the [low, high] window onto [0, 1].
                 float low = uStretch.x;
@@ -208,8 +249,9 @@ class ToneShaderProgram {
                     c = clamp(c + uSharpen * (c - blur), 0.0, 1.0);
                 }
 
-                // Contrast around mid grey.
+                // Contrast around mid grey and a neutral-point gamma curve.
                 c = clamp((c - 0.5) * uContrast + 0.5, 0.0, 1.0);
+                c = pow(max(c, vec3(0.0)), vec3(1.0 / uGamma));
 
                 // Saturation.
                 float luma = dot(c, vec3(0.299, 0.587, 0.114));
