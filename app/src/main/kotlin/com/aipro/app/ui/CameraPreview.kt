@@ -139,14 +139,17 @@ fun CameraPreview(
                         view.height.toFloat(),
                         baseRotation.toFloat(),
                     )
-                    val leveledScale = PreviewMath.coverScale(
+                    // Keep framing independent of the live roll angle; recomputing the cover
+                    // scale for every sensor sample makes the preview visibly zoom in and out.
+                    val stableScale = PreviewMath.horizonStableCoverScale(
                         current?.bufferWidth?.toFloat() ?: view.width.toFloat(),
                         current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
                         view.width.toFloat(),
                         view.height.toFloat(),
-                        baseRotation + leveling,
+                        baseRotation,
+                        leveling,
                     )
-                    val fillScale = (leveledScale / normalScale.coerceAtLeast(0.001f)).coerceIn(1f, 2.5f)
+                    val fillScale = (stableScale / normalScale.coerceAtLeast(0.001f)).coerceIn(1f, 2.5f)
                     view.rotation = leveling
                     view.scaleX = (if (mirrored) -1f else 1f) * fillScale
                     view.scaleY = fillScale
