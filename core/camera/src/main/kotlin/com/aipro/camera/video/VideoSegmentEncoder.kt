@@ -115,6 +115,9 @@ internal class VideoSegmentEncoder(
             val shader = ToneShaderProgram()
             program = shader
             if (!shader.compile()) throw IllegalStateException("톤 셰이더 컴파일 실패")
+            if (!shader.loadCubeLut(tone.lutFilePath)) {
+                throw IllegalStateException("3D LUT를 GPU 텍스처로 불러오지 못했습니다")
+            }
 
             require(slowMotionSpeed >= 0.999f || frameInterpolator != null) {
                 "AI 프레임 보간 모델이 없어 슬로모션을 처리할 수 없습니다"
