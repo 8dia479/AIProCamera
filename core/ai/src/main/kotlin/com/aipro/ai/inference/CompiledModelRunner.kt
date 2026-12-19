@@ -56,18 +56,20 @@ internal object CompiledModelRunner {
         threads: Int,
         maskBitmap: Bitmap? = null,
         secondFrameBitmap: Bitmap? = null,
+        timeFraction: Float? = null,
     ): Result? {
         require(file.isFile) { "모델 파일이 없습니다" }
         require(manifest.inputShape.size >= 4 && manifest.outputShape.size >= 4) {
-            "이미지 모델의 NHWC 입력/출력 형상이 필요합니다"
+            "이미지 모델의 rank-4 입력/출력 형상이 필요합니다"
         }
-
-        val inputHeight = manifest.inputShape[1]
-        val inputWidth = manifest.inputShape[2]
-        val inputChannels = manifest.inputShape[3]
-        val outputHeight = manifest.outputShape[1]
-        val outputWidth = manifest.outputShape[2]
-        val outputChannels = manifest.outputShape[3]
+        val inputSpec = imageSpec(manifest.inputShape)
+        val outputSpec = imageSpec(manifest.outputShape)
+        val inputHeight = inputSpec.height
+        val inputWidth = inputSpec.width
+        val inputChannels = inputSpec.channels
+        val outputHeight = outputSpec.height
+        val outputWidth = outputSpec.width
+        val outputChannels = outputSpec.channels
         require(inputWidth > 0 && inputHeight > 0 && inputChannels in 1..4) { "지원하지 않는 입력 형상" }
         require(outputWidth > 0 && outputHeight > 0 && outputChannels in 1..4) { "지원하지 않는 출력 형상" }
 
@@ -118,6 +120,16 @@ internal object CompiledModelRunner {
             outputs += compiled.createOutputBuffers()
             require(inputs.isNotEmpty() && outputs.isNotEmpty()) { "모델 텐서 생성 실패" }
 
+            val inputType = manifest.dataType.uppercase()
+            require(inputType.contains("FLOAT") || inputType.contains("INT8") || inputType.contains("UINT8")) {
+                "지원하지 않는 입력 자료형: $inputType"
+            }
+            require(
+                manifest.modelTask != ModelTask.FRAME_INTERPOLATION ||
+                    ((secondFrameBitmap != null && manifest.inputShapes.size == 2 && timeFraction == null) ||
+                        (secondFrameBitmap != null && manifest.inputShapes.size == 3 && timeFraction != null))
+            ) { "프레임 보간 모델의 입력 구조와 시간 비율 설정이 맞지 않습니다" }
+
             val resized = Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
             val pixels = IntArray(inputWidth * inputHeight)
             try {
@@ -125,125 +137,87 @@ internal object CompiledModelRunner {
             } finally {
                 if (resized !== bitmap) resized.recycle()
             }
-
-            val inputType = manifest.dataType.uppercase()
-            val elements = inputWidth * inputHeight * inputChannels
-            when {
-                inputType.contains("FLOAT") -> {
-                    val values = FloatArray(elements)
-                    var index = 0
-                    for (pixel in pixels) {
-                        for (channel in 0 until inputChannels) {
-                            values[index++] = channelOf(pixel, channel) / 255f
-                        }
-                    }
-                    inputs[0].writeFloat(values)
-                }
-                inputType.contains("INT8") || inputType.contains("UINT8") -> {
-                    val values = ByteArray(elements)
-                    var index = 0
-                    for (pixel in pixels) {
-                        for (channel in 0 until inputChannels) {
-                            values[index++] = channelOf(pixel, channel).toByte()
-                        }
-                    }
-                    inputs[0].writeInt8(values)
-                }
-                else -> error("지원하지 않는 입력 자료형: $inputType")
-            }
+            writeImageTensor(inputs[0], pixels, inputSpec, inputType, mask = false)
 
             val secondBitmap = maskBitmap ?: secondFrameBitmap
             if (secondBitmap != null) {
-                require(inputs.size == 2 && manifest.inputShapes.size == 2) {
+                val isMaskInput = manifest.modelTask == ModelTask.OBJECT_REMOVAL && maskBitmap != null
+                val isFrameInput = manifest.modelTask == ModelTask.FRAME_INTERPOLATION && secondFrameBitmap != null
+                require(isMaskInput || isFrameInput) {
+                    "두 번째 입력은 AI 지우개 마스크 또는 프레임 보간용 두 번째 프레임이어야 합니다"
+                }
+                require(manifest.inputShapes.size >= 2 && inputs.size >= 2) {
                     "이 모델은 두 개의 입력 텐서가 필요합니다"
                 }
-                val isMaskInput = manifest.modelTask == ModelTask.OBJECT_REMOVAL && maskBitmap != null
-                require(
-                    isMaskInput || (manifest.modelTask == ModelTask.FRAME_INTERPOLATION && secondFrameBitmap != null),
-                ) { "두 번째 입력은 AI 지우개 마스크 또는 프레임 보간용 두 번째 프레임이어야 합니다" }
-                val secondShape = manifest.inputShapes[1]
-                require(secondShape.size >= 4) { "두 번째 입력은 NHWC 형상이어야 합니다" }
-                val secondHeight = secondShape[1]
-                val secondWidth = secondShape[2]
-                val secondChannels = secondShape[3]
-                require(secondWidth > 0 && secondHeight > 0 && secondChannels in 1..3) {
-                    "두 번째 입력은 1~3채널 NHWC 형상이어야 합니다"
+                val secondSpec = imageSpec(manifest.inputShapes[1])
+                require(secondSpec.width > 0 && secondSpec.height > 0 && secondSpec.channels in 1..3) {
+                    "두 번째 입력 이미지 형상을 지원하지 않습니다"
                 }
-                val scaledSecond = Bitmap.createScaledBitmap(secondBitmap, secondWidth, secondHeight, true)
-                val secondPixels = IntArray(secondWidth * secondHeight)
+                val scaledSecond = Bitmap.createScaledBitmap(secondBitmap, secondSpec.width, secondSpec.height, true)
+                val secondPixels = IntArray(secondSpec.width * secondSpec.height)
                 try {
-                    scaledSecond.getPixels(secondPixels, 0, secondWidth, 0, 0, secondWidth, secondHeight)
+                    scaledSecond.getPixels(secondPixels, 0, secondSpec.width, 0, 0, secondSpec.width, secondSpec.height)
                 } finally {
                     if (scaledSecond !== secondBitmap) scaledSecond.recycle()
                 }
-                val secondElements = secondWidth * secondHeight * secondChannels
-                when {
-                    inputType.contains("FLOAT") -> {
-                        val values = FloatArray(secondElements)
-                        var index = 0
-                        for (pixel in secondPixels) {
-                            if (isMaskInput) {
-                                val gray = (
-                                    0.2126f * ((pixel shr 16) and 0xFF) +
-                                        0.7152f * ((pixel shr 8) and 0xFF) +
-                                        0.0722f * (pixel and 0xFF)
-                                    ) / 255f
-                                repeat(secondChannels) { values[index++] = gray }
-                            } else {
-                                for (channel in 0 until secondChannels) {
-                                    values[index++] = channelOf(pixel, channel) / 255f
-                                }
-                            }
-                        }
-                        inputs[1].writeFloat(values)
-                    }
-                    inputType.contains("INT8") || inputType.contains("UINT8") -> {
-                        val values = ByteArray(secondElements)
-                        var index = 0
-                        for (pixel in secondPixels) {
-                            if (isMaskInput) {
-                                val gray = (
-                                    0.2126f * ((pixel shr 16) and 0xFF) +
-                                        0.7152f * ((pixel shr 8) and 0xFF) +
-                                        0.0722f * (pixel and 0xFF)
-                                    ).toInt().coerceIn(0, 255).toByte()
-                                repeat(secondChannels) { values[index++] = gray }
-                            } else {
-                                for (channel in 0 until secondChannels) {
-                                    values[index++] = channelOf(pixel, channel).toByte()
-                                }
-                            }
-                        }
-                        inputs[1].writeInt8(values)
-                    }
-                    else -> error("지원하지 않는 두 번째 입력 자료형: $inputType")
-                }
+                writeImageTensor(inputs[1], secondPixels, secondSpec, inputType, mask = isMaskInput)
             } else if (manifest.modelTask == ModelTask.OBJECT_REMOVAL) {
                 error("AI 지우개에는 사용자가 그린 마스크가 필요합니다")
             } else if (manifest.modelTask == ModelTask.FRAME_INTERPOLATION) {
                 error("프레임 보간에는 이전/다음 프레임 두 장이 필요합니다")
             }
 
+            if (timeFraction != null) {
+                require(manifest.modelTask == ModelTask.FRAME_INTERPOLATION) {
+                    "시간 비율 입력은 프레임 보간 모델에만 사용할 수 있습니다"
+                }
+                require(inputs.size == 3 && manifest.inputShapes.size == 3) {
+                    "시간 비율형 프레임 보간 모델은 3개 입력 텐서가 필요합니다"
+                }
+                require(inputType.contains("FLOAT")) {
+                    "시간 비율형 프레임 보간 모델은 FLOAT 입력만 지원합니다"
+                }
+                require(timeFraction.isFinite() && timeFraction in 0f..1f) {
+                    "프레임 보간 시간 비율은 0~1 범위여야 합니다"
+                }
+                require(manifest.inputShapes[2].fold(1L) { acc, dim -> acc * dim } == 1L) {
+                    "시간 비율 입력은 스칼라 텐서여야 합니다"
+                }
+                inputs[2].writeFloat(floatArrayOf(timeFraction))
+            } else if (manifest.modelTask == ModelTask.FRAME_INTERPOLATION && inputs.size == 3) {
+                error("3입력 RIFE 계열 모델에는 시간 비율이 필요합니다")
+            }
+
             compiled.run(inputs, outputs)
 
             val outputPixels = IntArray(outputWidth * outputHeight)
             val outputType = manifest.dataType.uppercase()
+            fun outputBase(pixelIndex: Int, channel: Int): Int =
+                if (outputSpec.channelFirst) {
+                    channel * outputWidth * outputHeight + pixelIndex
+                } else {
+                    pixelIndex * outputChannels + channel
+                }
             if (outputType.contains("FLOAT")) {
                 val values = outputs[0].readFloat()
                 for (index in outputPixels.indices) {
-                    val base = index * outputChannels
-                    if (base + 2 >= values.size) break
-                    outputPixels[index] = argb(toByte(values[base]), toByte(values[base + 1]), toByte(values[base + 2]))
+                    val red = outputBase(index, 0)
+                    val green = outputBase(index, 1)
+                    val blue = outputBase(index, 2)
+                    if (blue >= values.size) break
+                    outputPixels[index] = argb(toByte(values[red]), toByte(values[green]), toByte(values[blue]))
                 }
             } else {
                 val values = outputs[0].readInt8()
                 for (index in outputPixels.indices) {
-                    val base = index * outputChannels
-                    if (base + 2 >= values.size) break
+                    val red = outputBase(index, 0)
+                    val green = outputBase(index, 1)
+                    val blue = outputBase(index, 2)
+                    if (blue >= values.size) break
                     outputPixels[index] = argb(
-                        values[base].toInt() and 0xFF,
-                        values[base + 1].toInt() and 0xFF,
-                        values[base + 2].toInt() and 0xFF,
+                        values[red].toInt() and 0xFF,
+                        values[green].toInt() and 0xFF,
+                        values[blue].toInt() and 0xFF,
                     )
                 }
             }
@@ -273,6 +247,76 @@ internal object CompiledModelRunner {
             inputs.forEach { runCatching { it.close() } }
             outputs.forEach { runCatching { it.close() } }
             runCatching { compiled.close() }
+        }
+    }
+
+    private data class ImageTensorSpec(
+        val width: Int,
+        val height: Int,
+        val channels: Int,
+        val channelFirst: Boolean,
+    )
+
+    /** Supports NHWC image tensors and NCHW image tensors used by RIFE mobile models. */
+    private fun imageSpec(shape: List<Int>): ImageTensorSpec {
+        require(shape.size == 4 && shape[0] == 1) { "배치 1의 rank-4 이미지 텐서만 지원합니다" }
+        val channelFirst = shape[1] in 1..4 && shape[3] > 4
+        return if (channelFirst) {
+            ImageTensorSpec(width = shape[3], height = shape[2], channels = shape[1], channelFirst = true)
+        } else {
+            ImageTensorSpec(width = shape[2], height = shape[1], channels = shape[3], channelFirst = false)
+        }
+    }
+
+    private fun writeImageTensor(
+        tensor: TensorBuffer,
+        pixels: IntArray,
+        spec: ImageTensorSpec,
+        dataType: String,
+        mask: Boolean,
+    ) {
+        val planeSize = spec.width * spec.height
+        val elements = planeSize * spec.channels
+        fun tensorIndex(pixelIndex: Int, channel: Int): Int =
+            if (spec.channelFirst) channel * planeSize + pixelIndex
+            else pixelIndex * spec.channels + channel
+
+        if (dataType.contains("FLOAT")) {
+            val values = FloatArray(elements)
+            for (pixelIndex in pixels.indices) {
+                val pixel = pixels[pixelIndex]
+                if (mask) {
+                    val gray = (
+                        0.2126f * ((pixel shr 16) and 0xFF) +
+                            0.7152f * ((pixel shr 8) and 0xFF) +
+                            0.0722f * (pixel and 0xFF)
+                        ) / 255f
+                    for (channel in 0 until spec.channels) values[tensorIndex(pixelIndex, channel)] = gray
+                } else {
+                    for (channel in 0 until spec.channels) {
+                        values[tensorIndex(pixelIndex, channel)] = channelOf(pixel, channel) / 255f
+                    }
+                }
+            }
+            tensor.writeFloat(values)
+        } else {
+            val values = ByteArray(elements)
+            for (pixelIndex in pixels.indices) {
+                val pixel = pixels[pixelIndex]
+                if (mask) {
+                    val gray = (
+                        0.2126f * ((pixel shr 16) and 0xFF) +
+                            0.7152f * ((pixel shr 8) and 0xFF) +
+                            0.0722f * (pixel and 0xFF)
+                        ).toInt().coerceIn(0, 255).toByte()
+                    for (channel in 0 until spec.channels) values[tensorIndex(pixelIndex, channel)] = gray
+                } else {
+                    for (channel in 0 until spec.channels) {
+                        values[tensorIndex(pixelIndex, channel)] = channelOf(pixel, channel).toByte()
+                    }
+                }
+            }
+            tensor.writeInt8(values)
         }
     }
 
