@@ -35,19 +35,38 @@ object CubeLutParser {
                     require(size in 2..65) { "3D LUT 크기는 2~65만 지원합니다" }
                 }
                 line.startsWith("DOMAIN_MIN", ignoreCase = true) -> {
-                    val parsed = parseTriple(line.substringAfter(Regex("\\s+").find(line)!!.value))
-                    parsed.copyInto(domainMin)
+                    val parts = line.split(Regex("\\s+"))
+                    require(parts.size == 4) { "DOMAIN_MIN 값이 잘못됐습니다" }
+                    parseTriple(parts.drop(1).joinToString(" ")).copyInto(domainMin)
                 }
                 line.startsWith("DOMAIN_MAX", ignoreCase = true) -> {
-                    val parsed = parseTriple(line.substringAfter(Regex("\\s+").find(line)!!.value))
-                    parsed.copyInto(domainMax)
+                    val parts = line.split(Regex("\\s+"))
+                    require(parts.size == 4) { "DOMAIN_MAX 값이 잘못됐습니다" }
+                    parseTriple(parts.drop(1).joinToString(" ")).copyInto(domainMax)
                 }
                 line.startsWith("LUT_3D_INPUT_RANGE", ignoreCase = true) -> {
                     val parts = line.split(Regex("\\s+"))
-                    require(parts.size == 7) { "LUT_3D_INPUT_RANGE 값이 잘못됐습니다" }
-                    for (channel in 0..2) {
-                        domainMin[channel] = parts[channel + 1].toFloat()
-                        domainMax[channel] = parts[channel + 4].toFloat()
+                    // Standard .cube syntax is: LUT_3D_INPUT_RANGE min max.
+                    // Accept the 7-token per-channel extension as well.
+                    when (parts.size) {
+                        3 -> {
+                            val min = parts[1].toFloatOrNull()?.takeIf { it.isFinite() }
+                                ?: error("LUT_3D_INPUT_RANGE 최소값이 잘못됐습니다")
+                            val max = parts[2].toFloatOrNull()?.takeIf { it.isFinite() }
+                                ?: error("LUT_3D_INPUT_RANGE 최대값이 잘못됐습니다")
+                            require(max > min) { "LUT_3D_INPUT_RANGE 범위가 잘못됐습니다" }
+                            for (channel in 0..2) {
+                                domainMin[channel] = min
+                                domainMax[channel] = max
+                            }
+                        }
+                        7 -> {
+                            for (channel in 0..2) {
+                                domainMin[channel] = parts[channel + 1].toFloat()
+                                domainMax[channel] = parts[channel + 4].toFloat()
+                            }
+                        }
+                        else -> error("LUT_3D_INPUT_RANGE 값이 잘못됐습니다")
                     }
                 }
                 line.startsWith("LUT_1D_INPUT_RANGE", ignoreCase = true) -> Unit
