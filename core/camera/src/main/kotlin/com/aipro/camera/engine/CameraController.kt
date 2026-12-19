@@ -203,6 +203,7 @@ class CameraController(context: Context) {
     @Volatile private var recorderSurface: Surface? = null
     private var recorderTarget: SinkTarget? = null
     private var recorderSize: Size? = null
+    @Volatile private var preferredVideoSize: SizeInfo? = null
     private var recordStartedAt = 0L
     @Volatile private var videoCaptureFrameCount = 0L
 
@@ -478,6 +479,26 @@ class CameraController(context: Context) {
                 else applyRepeatingRequest()
             }
         }
+        return true
+    }
+
+    /** Available native recording sizes for the current framing ratio, largest first. */
+    fun videoResolutionOptions(): List<SizeInfo> {
+        val caps = cameraId?.let { capabilities(it) } ?: return emptyList()
+        val matching = caps.videoSizes.filter { size ->
+            kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+        }
+        val pool = matching.ifEmpty { caps.videoSizes.filter { VideoProfileSelector.is16x9(it) } }
+            .ifEmpty { caps.videoSizes }
+        return pool.distinct().sortedByDescending { it.width.toLong() * it.height }
+    }
+
+    fun selectedVideoResolution(): SizeInfo? =
+        preferredVideoSize?.takeIf { it in videoResolutionOptions() } ?: videoResolutionOptions().firstOrNull()
+
+    fun setVideoResolution(size: SizeInfo): Boolean {
+        if (size !in videoResolutionOptions()) return false
+        preferredVideoSize = size
         return true
     }
 
@@ -1349,7 +1370,10 @@ class CameraController(context: Context) {
         val caps = cameraId?.let { capabilities(it) } ?: return Result.failure(IllegalStateException("카메라가 열려 있지 않습니다"))
         val characteristics = characteristics ?: return Result.failure(IllegalStateException("카메라 특성 없음"))
         if (device == null) return Result.failure(IllegalStateException("카메라가 준비되지 않았습니다"))
-        val selection = VideoProfileSelector.select(caps.videoSizes, aspect = stillAspect)
+        val availableVideoSizes = videoResolutionOptions()
+        val requestedVideoSize = preferredVideoSize?.takeIf { it in availableVideoSizes }
+        val selection = requestedVideoSize?.let { VideoProfileSelector.Selection(it, 30) }
+            ?: VideoProfileSelector.select(caps.videoSizes, aspect = stillAspect)
             ?: return Result.failure(IllegalStateException("이 카메라는 MediaRecorder 출력 크기를 보고하지 않습니다"))
 
         val target = runCatching { sink.createVideoTarget("video/mp4", ORIGINAL_VIDEO_DIR, "mp4") }
