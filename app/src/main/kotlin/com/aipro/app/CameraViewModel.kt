@@ -196,6 +196,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private val horizonController = HorizonLockController(app)
     private val _horizonRollFlow = MutableStateFlow(0f)
+    @Volatile private var lastPreviewRollPublishNanos = 0L
     private var actionModeOwnsHorizonLock = false
     private val recordingHorizonSamples = mutableListOf<HorizonSample>()
     private var lastHorizonSampleUs = 0L
@@ -316,7 +317,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
             val fusedRoll = if (lockEnabled) fusedHorizonRoll(roll, timestampNanos) else 0f
             controller.setHorizonRoll(fusedRoll)
-            _horizonRollFlow.value = fusedRoll
+            if (lastPreviewRollPublishNanos == 0L || timestampNanos - lastPreviewRollPublishNanos >= 8_333_333L) {
+                _horizonRollFlow.value = fusedRoll
+                lastPreviewRollPublishNanos = timestampNanos
+            }
             val startedAt = recordingSensorStartNanos
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
