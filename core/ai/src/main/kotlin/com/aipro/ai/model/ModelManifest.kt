@@ -7,6 +7,7 @@ enum class ModelTask(val label: String) {
     SCENE_RECOGNITION("장면 인식"),
     DENOISE("노이즈 제거"),
     DEBLUR("흐림 보정"),
+    OBJECT_REMOVAL("AI 지우개"),
     SUPER_RESOLUTION("업스케일링"),
     PORTRAIT("인물 처리");
 
@@ -29,6 +30,8 @@ data class ModelManifest(
     val sha256: String,
     val sizeBytes: Long,
     val inputShape: List<Int> = emptyList(),
+    /** All input tensors. OBJECT_REMOVAL requires image NHWC + single-channel mask NHWC. */
+    val inputShapes: List<List<Int>> = emptyList(),
     val outputShape: List<Int> = emptyList(),
     val dataType: String = "unknown",
     val inputScale: Float = 1f,
