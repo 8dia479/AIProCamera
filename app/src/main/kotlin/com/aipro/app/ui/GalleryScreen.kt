@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -46,6 +53,8 @@ import com.aipro.app.CameraUiState
 import com.aipro.app.CameraViewModel
 import com.aipro.app.GalleryItem
 import com.aipro.app.GalleryMediaType
+import com.aipro.app.EraseMaskPoint
+import com.aipro.app.EraseMaskStroke
 import com.aipro.camera.video.VideoTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -101,8 +110,22 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var shadows by remember(selected.uri) { mutableFloatStateOf(0f) }
             var highlights by remember(selected.uri) { mutableFloatStateOf(0f) }
             var gamma by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var eraseMode by remember(selected.uri) { mutableStateOf(false) }
+            val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
+            var eraseViewportWidth by remember(selected.uri) { mutableFloatStateOf(0f) }
+            var eraseViewportHeight by remember(selected.uri) { mutableFloatStateOf(0f) }
 
-            GalleryDetail(selected, Modifier.weight(1f))
+            GalleryDetail(
+                item = selected,
+                modifier = Modifier.weight(1f),
+                maskMode = eraseMode,
+                maskStrokes = eraseStrokes,
+                onStrokeFinished = { eraseStrokes.add(it) },
+                onViewportSize = { width, height ->
+                    eraseViewportWidth = width.toFloat()
+                    eraseViewportHeight = height.toFloat()
+                },
+            )
             Text(
                 "${selected.width}×${selected.height} · ${selected.relativePath}",
                 color = Color(0xFFBBBBBB),
@@ -114,30 +137,70 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(
-                        "원본" to floatArrayOf(0f, 1f, 1f, 0f),
-                        "따뜻" to floatArrayOf(0.02f, 1.05f, 1.08f, 0.45f),
-                        "차갑" to floatArrayOf(0f, 1.02f, 1.02f, -0.45f),
-                        "필름" to floatArrayOf(-0.01f, 0.92f, 0.82f, 0f),
-                        "선명" to floatArrayOf(0f, 1.12f, 1.2f, 0f),
-                    ).forEach { (label, values) ->
-                        Text(
-                            label,
-                            color = Color(0xFFFFD166),
-                            fontSize = 10.sp,
-                            modifier = Modifier.clickable {
-                                brightness = values[0]
-                                contrast = values[1]
-                                saturation = values[2]
-                                temperature = values[3]
-                            }.padding(vertical = 5.dp),
-                        )
+                    Button(onClick = {
+                        eraseMode = !eraseMode
+                    }) {
+                        Text(if (eraseMode) "마스크 완료" else "AI 지우개")
+                    }
+                    if (eraseMode) {
+                        Button(onClick = { eraseStrokes.clear() }) { Text("마스크 지우기") }
                     }
                 }
-                EditorSlider("밝기", brightness, -0.3f..0.3f) { brightness = it }
-                EditorSlider("대비", contrast, 0.65f..1.5f) { contrast = it }
-                EditorSlider("채도", saturation, 0f..2f) { saturation = it }
-                EditorSlider("색온도", temperature, -1f..1f) { temperature = it }
+                if (eraseMode) {
+                    Text(
+                        if (vm.isLocalObjectRemovalReady()) {
+                            "지울 부분을 손가락으로 칠해. 흰색으로 표시한 영역을 로컬 인페인팅 모델이 교체해."
+                        } else {
+                            "AI 지우개 모델이 설치되지 않았어. AI 처리 메뉴에서 이미지 입력 + 단일 채널 마스크 입력을 받는 OBJECT_REMOVAL 모델을 설치해야 해."
+                        },
+                        color = Color(0xFFFFD166),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                    Button(
+                        onClick = {
+                            vm.eraseGalleryItem(
+                                item = selected,
+                                strokes = eraseStrokes.toList(),
+                                viewportWidth = eraseViewportWidth,
+                                viewportHeight = eraseViewportHeight,
+                                brushWidthPx = 42f,
+                            )
+                        },
+                        enabled = vm.isLocalObjectRemovalReady() && eraseStrokes.isNotEmpty() &&
+                            eraseViewportWidth > 0f && eraseViewportHeight > 0f,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
+                    ) { Text("선택 영역 AI 지우기") }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "원본" to floatArrayOf(0f, 1f, 1f, 0f),
+                            "따뜻" to floatArrayOf(0.02f, 1.05f, 1.08f, 0.45f),
+                            "차갑" to floatArrayOf(0f, 1.02f, 1.02f, -0.45f),
+                            "필름" to floatArrayOf(-0.01f, 0.92f, 0.82f, 0f),
+                            "선명" to floatArrayOf(0f, 1.12f, 1.2f, 0f),
+                        ).forEach { (label, values) ->
+                            Text(
+                                label,
+                                color = Color(0xFFFFD166),
+                                fontSize = 10.sp,
+                                modifier = Modifier.clickable {
+                                    brightness = values[0]
+                                    contrast = values[1]
+                                    saturation = values[2]
+                                    temperature = values[3]
+                                }.padding(vertical = 5.dp),
+                            )
+                        }
+                    }
+                    EditorSlider("밝기", brightness, -0.3f..0.3f) { brightness = it }
+                    EditorSlider("대비", contrast, 0.65f..1.5f) { contrast = it }
+                    EditorSlider("채도", saturation, 0f..2f) { saturation = it }
+                    EditorSlider("색온도", temperature, -1f..1f) { temperature = it }
+                }
             } else {
                 EditorSlider("노출", brightness, -0.3f..0.3f) { brightness = it }
                 EditorSlider("대비", contrast, 0.5f..1.8f) { contrast = it }
@@ -234,27 +297,83 @@ private fun GalleryTile(item: GalleryItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GalleryDetail(item: GalleryItem, modifier: Modifier = Modifier) {
+private fun GalleryDetail(
+    item: GalleryItem,
+    modifier: Modifier = Modifier,
+    maskMode: Boolean = false,
+    maskStrokes: List<EraseMaskStroke> = emptyList(),
+    onStrokeFinished: (EraseMaskStroke) -> Unit = {},
+    onViewportSize: (Int, Int) -> Unit = { _, _ -> },
+) {
     val context = LocalContext.current
     Box(modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
         if (item.type == GalleryMediaType.PHOTO) {
-            AndroidView(
-                factory = {
-                    ImageView(it).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setImageURI(Uri.parse(item.uri))
+            Box(Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = {
+                        ImageView(it).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            setImageURI(Uri.parse(item.uri))
+                        }
+                    },
+                    update = { view -> if (view.tag != item.uri) {
+                        view.setImageURI(Uri.parse(item.uri))
+                        view.tag = item.uri
+                    } },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (maskMode) {
+                    var activeStroke by remember(item.uri) { mutableStateOf<EraseMaskStroke?>(null) }
+                    Canvas(
+                        Modifier.fillMaxSize()
+                            .onSizeChanged { onViewportSize(it.width, it.height) }
+                            .pointerInput(item.uri, maskMode) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        activeStroke = EraseMaskStroke(listOf(EraseMaskPoint(offset.x, offset.y)))
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val point = EraseMaskPoint(change.position.x, change.position.y)
+                                        val old = activeStroke ?: EraseMaskStroke(emptyList())
+                                        activeStroke = old.copy(points = old.points + point)
+                                    },
+                                    onDragEnd = {
+                                        activeStroke?.takeIf { it.points.isNotEmpty() }?.let(onStrokeFinished)
+                                        activeStroke = null
+                                    },
+                                    onDragCancel = { activeStroke = null },
+                                )
+                            },
+                    ) {
+                        val brushWidth = 42f
+                        (maskStrokes + listOfNotNull(activeStroke)).forEach { stroke ->
+                            val points = stroke.points
+                            if (points.size == 1) {
+                                drawCircle(
+                                    color = Color(0xCCFFFFFF),
+                                    radius = brushWidth / 2f,
+                                    center = Offset(points[0].x, points[0].y),
+                                )
+                            } else {
+                                points.zipWithNext().forEach { (a, b) ->
+                                    drawLine(
+                                        color = Color(0xCCFFFFFF),
+                                        start = Offset(a.x, a.y),
+                                        end = Offset(b.x, b.y),
+                                        strokeWidth = brushWidth,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            }
+                        }
                     }
-                },
-                update = { view -> if (view.tag != item.uri) {
-                    view.setImageURI(Uri.parse(item.uri))
-                    view.tag = item.uri
-                } },
-                modifier = Modifier.fillMaxSize(),
-            )
+                }
+            }
         } else {
             AndroidView(
                 factory = {
