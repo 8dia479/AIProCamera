@@ -8,9 +8,9 @@ import kotlin.math.sqrt
 /**
  * Estimates the dominant near-horizontal line direction from the camera's luma plane.
  *
- * This is a lightweight classical-vision assist, not a neural-network result. It is deliberately
- * confidence-gated and kept separate from the IMU estimate until device-specific sign/rotation
- * calibration has been verified.
+ * This is a lightweight classical-vision assist, not a neural-network result. Its image-space
+ * angle uses clockwise-positive coordinates with Y pointing down; HorizonFusion maps it to the
+ * IMU convention and applies only a confidence-gated, bounded correction.
  */
 class VisualHorizonEstimator {
     data class Estimate(

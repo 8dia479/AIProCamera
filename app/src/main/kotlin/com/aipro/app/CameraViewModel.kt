@@ -356,15 +356,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // during start/stop transitions). Never pass raw device roll into still capture
                 // unless the user explicitly enabled horizon lock.
                 val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
-                // The high-rate sensor callback above already forwards the fused value. Do not
-                // overwrite it here with the lower-rate, IMU-only StateFlow sample.
+                // The high-rate sensor callback already forwards the fused value to the preview
+                // and capture path. Use the same fusion for the lower-rate status display.
                 val now = System.nanoTime()
+                val displayedRoll = if (lockEnabled) fusedHorizonRoll(roll, now) else 0f
                 if (now - lastUiUpdateNanos > 200_000_000L) {
                     lastUiUpdateNanos = now
                     _ui.update {
                         if (it.horizonLock && horizonController.isSupported) {
                             it.copy(
-                                horizonRollDegrees = roll,
+                                horizonRollDegrees = displayedRoll,
                                 horizonStatus = horizonController.statusLabel(),
                             )
                         } else {
