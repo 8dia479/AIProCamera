@@ -55,14 +55,30 @@ import com.aipro.app.ui.CameraUiStyle
 import com.aipro.app.ui.SettingsStore
 import com.aipro.storage.MediaStoreSink
 import android.net.Uri
+import android.provider.MediaStore
+import android.content.ContentUris
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
+
+enum class GalleryMediaType { PHOTO, VIDEO }
+
+data class GalleryItem(
+    val uri: String,
+    val type: GalleryMediaType,
+    val displayName: String,
+    val dateAddedSeconds: Long,
+    val width: Int,
+    val height: Int,
+    val relativePath: String,
+)
 
 data class CameraUiState(
     val cameras: List<CameraDescriptor> = emptyList(),
@@ -114,6 +130,10 @@ data class CameraUiState(
     val previewRotationMode: String = "0",
     val aiMaxUpscale: Int = 1,
     val showAiSheet: Boolean = false,
+    val showGallery: Boolean = false,
+    val galleryItems: List<GalleryItem> = emptyList(),
+    val selectedGalleryItem: GalleryItem? = null,
+    val coverFillPreview: Boolean = true,
 )
 
 class CameraViewModel(app: Application) : AndroidViewModel(app) {
@@ -579,6 +599,110 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun photoResolutionOptions(): List<SizeInfo> = controller.photoResolutionOptions()
 
     fun setRatioSheetVisible(visible: Boolean) = _ui.update { it.copy(showRatioSheet = visible) }
+
+    fun toggleCoverFillPreview() {
+        _ui.update { it.copy(coverFillPreview = !it.coverFillPreview) }
+    }
+
+    /** Opens the app's own MediaStore album, including items from previous launches. */
+    fun openGallery() {
+        _ui.update { it.copy(showGallery = true, selectedGalleryItem = null) }
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) { queryAppGallery() }
+            _ui.update { it.copy(galleryItems = items) }
+        }
+    }
+
+    fun closeGallery() = _ui.update { it.copy(showGallery = false, selectedGalleryItem = null) }
+
+    fun selectGalleryItem(item: GalleryItem?) = _ui.update { it.copy(selectedGalleryItem = item) }
+
+    private fun queryAppGallery(): List<GalleryItem> {
+        val resolver = getApplication<Application>().contentResolver
+        val result = mutableListOf<GalleryItem>()
+        fun read(collection: Uri, type: GalleryMediaType) {
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.WIDTH,
+                MediaStore.MediaColumns.HEIGHT,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+            )
+            resolver.query(
+                collection,
+                projection,
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf("%AIProCamera%"),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
+                val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+                val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idColumn)
+                    result += GalleryItem(
+                        uri = ContentUris.withAppendedId(collection, id).toString(),
+                        type = type,
+                        displayName = cursor.getString(nameColumn) ?: "",
+                        dateAddedSeconds = cursor.getLong(dateColumn),
+                        width = cursor.getInt(widthColumn),
+                        height = cursor.getInt(heightColumn),
+                        relativePath = cursor.getString(pathColumn) ?: "",
+                    )
+                }
+            }
+        }
+        runCatching { read(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), GalleryMediaType.PHOTO) }
+        runCatching { read(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), GalleryMediaType.VIDEO) }
+        return result.sortedByDescending { it.dateAddedSeconds }
+    }
+
+    /** Existing on-device photo pipeline; the original gallery item is never modified. */
+    fun enhanceGalleryItem(item: GalleryItem) {
+        when (item.type) {
+            GalleryMediaType.PHOTO -> {
+                val record = CaptureRecord(
+                    id = UUID.randomUUID().toString(),
+                    createdAtEpochMs = item.dateAddedSeconds * 1_000L,
+                    mode = CaptureMode.PHOTO.name,
+                    shootingPurpose = _ui.value.purpose.name,
+                    nightMode = false,
+                    lens = "UNKNOWN",
+                    facing = "BACK",
+                    cameraId = "",
+                    originalUri = item.uri,
+                    originalPath = item.relativePath,
+                    mimeType = "image/jpeg",
+                    width = item.width,
+                    height = item.height,
+                    iso = null,
+                    exposureTimeNs = null,
+                    focalLengthMm = null,
+                    fNumber = null,
+                    whiteBalanceMode = "AUTO",
+                    exposureCompensationEv = null,
+                    focusDistanceDiopters = null,
+                    processingStatus = ProcessingStatus.ORIGINAL_ONLY.name,
+                )
+                enhanceQueue.enqueue(record)
+                _ui.update { it.copy(message = "사진 보정 대기열에 추가됨 · 원본 보존") }
+            }
+            GalleryMediaType.VIDEO -> {
+                videoScheduler.enqueue(
+                    sourceUri = item.uri,
+                    purpose = _ui.value.purpose.name,
+                    nightMode = false,
+                    tone = VideoPostProcessor.toneFor(_ui.value.purpose.name, false),
+                )
+                refreshVideoJobs()
+                _ui.update { it.copy(message = "동영상 색상·선명도 후처리 대기열에 추가됨 · 원본 보존") }
+            }
+        }
+    }
 
     /** Cycles OFF → AUTO → ON. Hidden entirely when the camera has no flash. */
     fun cycleFlash() {
