@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ImageDecoder
 import android.graphics.Rect
 import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
@@ -80,6 +81,31 @@ class MediaStoreCaptureSource(private val context: Context) : CaptureSource, Reg
 
     override fun loadBitmap(uri: String, maxDimension: Int): Bitmap? = runCatching {
         val parsed = Uri.parse(uri)
+        val mimeType = context.contentResolver.getType(parsed).orEmpty()
+        if (mimeType.contains("heic", ignoreCase = true) || mimeType.contains("heif", ignoreCase = true)) {
+            val source = ImageDecoder.createSource(context.contentResolver, parsed)
+            return@runCatching ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                var sampleSize = 1
+                val sourceMax = maxOf(info.size.width, info.size.height)
+                while (sourceMax / (sampleSize * 2) >= maxDimension.coerceAtLeast(128)) {
+                    sampleSize *= 2
+                }
+                decoder.setTargetSampleSize(sampleSize)
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = true
+            }.let { decoded ->
+                if (maxOf(decoded.width, decoded.height) <= maxDimension) decoded
+                else {
+                    val scale = maxDimension.toFloat() / maxOf(decoded.width, decoded.height)
+                    Bitmap.createScaledBitmap(
+                        decoded,
+                        (decoded.width * scale).toInt().coerceAtLeast(1),
+                        (decoded.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    ).also { scaled -> if (scaled !== decoded) decoded.recycle() }
+                }
+            }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
