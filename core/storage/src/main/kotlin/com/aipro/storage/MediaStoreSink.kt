@@ -93,28 +93,6 @@ class MediaStoreSink(private val context: Context) : MediaSink {
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L } ?: 0L
     }.getOrDefault(0L)
 
-    /** Stores an app-readable format marker with the MediaStore item so its editor can lock modes. */
-    fun updateVideoMetadata(
-        uri: String,
-        codec: String,
-        dynamicRangeProfile: String,
-        flatLogStyle: Boolean,
-    ): Boolean = runCatching {
-        val description = buildString {
-            append("AIPRO_FORMAT=1")
-            append(";codec=").append(codec.replace(';', '_'))
-            append(";dynamicRange=").append(dynamicRangeProfile.replace(';', '_'))
-            append(";flatLogStyle=").append(flatLogStyle)
-        }
-        context.contentResolver.update(
-            Uri.parse(uri),
-            ContentValues().apply { put(MediaStore.MediaColumns.TITLE, description) },
-            null,
-            null,
-        ) > 0
-    }.onFailure { AiproLog.w("Storage", "video metadata update failed for $uri", it) }
-        .getOrDefault(false)
-
     fun sidecarStore(): SidecarStore = sidecar
 
     private fun fileName(extension: String): String {
