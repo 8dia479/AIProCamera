@@ -103,6 +103,7 @@ data class CameraUiState(
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     val supportedRatios: List<AspectRatioOption> = AspectRatioOption.entries,
     val videoResolution: SizeInfo? = null,
+    val photoResolution: SizeInfo? = null,
     val showRatioSheet: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val flashAvailable: Boolean = false,
@@ -188,6 +189,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             // Video can only use ratios the encoder really supports (no cropping).
                             supportedRatios = controller.supportedRatios(video = active.mode == CaptureMode.VIDEO),
                             videoResolution = controller.selectedVideoResolution(),
+                            photoResolution = controller.selectedPhotoResolution(),
                         )
                     }
                     ensureGeometry()
@@ -492,6 +494,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 aspectRatio = controller.aspectRatio,
                 supportedRatios = controller.supportedRatios(video = _ui.value.mode == CaptureMode.VIDEO),
+                photoResolution = controller.selectedPhotoResolution(),
+                videoResolution = controller.selectedVideoResolution(),
                 showRatioSheet = false,
                 message = if (applied) "비율 ${option.label} (가로 기준 · 세로에서는 ${option.label.split(":").reversed().joinToString(":")})" else it.message,
             )
@@ -505,6 +509,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun videoResolutionOptions(): List<SizeInfo> = controller.videoResolutionOptions()
+
+    fun setPhotoResolution(size: SizeInfo) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (!controller.setPhotoResolution(size)) return
+        _ui.update { it.copy(photoResolution = controller.selectedPhotoResolution(), message = "사진 해상도 ${size.width}×${size.height}") }
+    }
+
+    fun photoResolutionOptions(): List<SizeInfo> = controller.photoResolutionOptions()
 
     fun setRatioSheetVisible(visible: Boolean) = _ui.update { it.copy(showRatioSheet = visible) }
 
