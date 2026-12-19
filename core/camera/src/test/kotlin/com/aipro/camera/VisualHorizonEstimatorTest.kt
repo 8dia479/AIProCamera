@@ -18,6 +18,16 @@ class VisualHorizonEstimatorTest {
     }
 
     @Test
+    fun `horizontal boundaries at different row phases are detected`() {
+        for (offset in -3..3) {
+            val image = syntheticLuma(160, 120, 0f, offset.toFloat())
+            val estimate = VisualHorizonEstimator().estimate(image, 160, 120, 160, 1)
+            assertTrue("offset=$offset samples=${estimate.edgeSamples}", estimate.edgeSamples >= 24)
+            assertTrue("offset=$offset confidence=${estimate.confidence}", estimate.isUsable)
+        }
+    }
+
+    @Test
     fun `diagonal boundary estimates its tilt`() {
         val expected = 7f
         val image = syntheticLuma(160, 120, expected)
@@ -46,11 +56,11 @@ class VisualHorizonEstimatorTest {
         assertFalse(estimate.isUsable)
     }
 
-    private fun syntheticLuma(width: Int, height: Int, angleDegrees: Float): ByteBuffer {
+    private fun syntheticLuma(width: Int, height: Int, angleDegrees: Float, verticalOffset: Float = 0f): ByteBuffer {
         val bytes = ByteArray(width * height)
         val slope = kotlin.math.tan(Math.toRadians(angleDegrees.toDouble()))
         for (y in 0 until height) for (x in 0 until width) {
-            val boundary = height * 0.5 + (x - width * 0.5) * slope
+            val boundary = height * 0.5 + verticalOffset + (x - width * 0.5) * slope
             bytes[y * width + x] = if (y > boundary) 220.toByte() else 30.toByte()
         }
         return ByteBuffer.wrap(bytes)
