@@ -33,6 +33,7 @@ class VideoEnhanceScheduler(private val context: Context) {
         horizonRollDegrees: Float = 0f,
         horizonSamples: List<com.aipro.camera.video.HorizonSample> = emptyList(),
         slowMotionSpeed: Float = 1.0f,
+        aiUpscale2x: Boolean = false,
     ): VideoJob {
         val job = VideoJob(
             id = UUID.randomUUID().toString(),
@@ -42,6 +43,7 @@ class VideoEnhanceScheduler(private val context: Context) {
             nightMode = nightMode,
             tone = tone,
             slowMotionSpeed = slowMotionSpeed.coerceIn(0.05f, 1.0f),
+            aiUpscale2x = aiUpscale2x,
             horizonRollDegrees = horizonRollDegrees,
             horizonSamples = horizonSamples,
             status = VideoJobStatus.PENDING,
