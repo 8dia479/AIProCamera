@@ -989,9 +989,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun isVideoUpscaleReady(): Boolean {
         val model = modelManager.modelFor(ModelTask.SUPER_RESOLUTION) ?: return false
         if (model.inputShape.size < 4 || model.outputShape.size < 4) return false
-        return model.outputShape[1] >= model.inputShape[1] * 2 &&
-            model.outputShape[2] >= model.inputShape[2] * 2 &&
-            model.outputShape[3] >= 3
+        val inputNchw = model.inputShape[1] in 1..4 && model.inputShape[3] > 4
+        val outputNchw = model.outputShape[1] in 1..4 && model.outputShape[3] > 4
+        val inHeight = if (inputNchw) model.inputShape[2] else model.inputShape[1]
+        val inWidth = if (inputNchw) model.inputShape[3] else model.inputShape[2]
+        val outHeight = if (outputNchw) model.outputShape[2] else model.outputShape[1]
+        val outWidth = if (outputNchw) model.outputShape[3] else model.outputShape[2]
+        val outChannels = if (outputNchw) model.outputShape[1] else model.outputShape[3]
+        return outWidth >= inWidth * 2 && outHeight >= inHeight * 2 && outChannels >= 3
     }
 
     fun enhanceGalleryItem(
