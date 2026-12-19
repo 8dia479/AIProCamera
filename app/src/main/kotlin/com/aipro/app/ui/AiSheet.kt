@@ -169,6 +169,14 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                     )
                 }
             }
+            if (pendingTask == ModelTask.HORIZON_ESTIMATION) {
+                Text(
+                    "AI 수평선 모델 규격: FLOAT32 입력 [1,H,W,1] (정규화된 Y 밝기 0~1), " +
+                        "FLOAT32 출력 2개 [기울기 각도(도), 신뢰도(0~1)]. 모델 설치 후 사진·동영상 공통 " +
+                        "카메라 분석 프레임에서 초당 최대 5회 추론합니다. 모델이 없으면 기존 센서 + Sobel 영상 분석만 사용합니다.",
+                    fontSize = 9.sp,
+                )
+            }
             if (pendingTask == ModelTask.OBJECT_REMOVAL) {
                 Text(
                     "권장 LaMa-Dilated LiteRT 모델: 2개 입력 텐서. RGB 이미지 [1,512,512,3] UINT8 + " +
