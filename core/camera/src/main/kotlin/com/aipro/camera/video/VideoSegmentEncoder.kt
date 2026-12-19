@@ -379,8 +379,11 @@ internal class VideoSegmentEncoder(
         val buffer = ByteBuffer.allocate(256 * 1024)
         while (true) {
             buffer.clear()
+            buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
+            buffer.position(0)
+            buffer.limit(size)
             val pts = extractor.sampleTime
             if (pts >= endUs) break
             if (pts >= startUs) {
