@@ -938,13 +938,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Existing on-device photo pipeline; the original gallery item is never modified. */
     fun isFrameInterpolationReady(): Boolean {
         val model = modelManager.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return false
-        return model.inputShapes.size == 2 &&
-            model.inputShapes[0].size >= 4 &&
-            model.inputShapes[1].size >= 4 &&
-            model.inputShapes[0][3] == 3 &&
-            model.inputShapes[1][3] == 3 &&
-            model.outputShape.size >= 4 &&
-            model.outputShape[3] >= 3
+        val shapes = model.inputShapes
+        val output = model.outputShape
+        val isMidpointNhwc = shapes.size == 2 &&
+            shapes[0].size >= 4 && shapes[1].size >= 4 &&
+            shapes[0][3] == 3 && shapes[1][3] == 3 &&
+            output.size >= 4 && output[3] >= 3
+        val isRifeNchw = shapes.size == 3 &&
+            shapes[0].size == 4 && shapes[1].size == 4 &&
+            shapes[0][0] == 1 && shapes[1][0] == 1 &&
+            shapes[0][1] == 3 && shapes[1][1] == 3 &&
+            shapes[0][2] > 0 && shapes[0][3] > 0 &&
+            shapes[1][2] == shapes[0][2] && shapes[1][3] == shapes[0][3] &&
+            shapes[2].fold(1L) { acc, dim -> acc * dim } == 1L &&
+            output.size == 4 && output[0] == 1 && output[1] == 3 &&
+            output[2] > 0 && output[3] > 0 &&
+            model.dataType.uppercase().contains("FLOAT")
+        return isMidpointNhwc || isRifeNchw
     }
 
     fun isVideoDeblurReady(): Boolean {
