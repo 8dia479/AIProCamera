@@ -130,12 +130,13 @@ internal object CompiledModelRunner {
                         (secondFrameBitmap != null && manifest.inputShapes.size == 3 && timeFraction != null))
             ) { "프레임 보간 모델의 입력 구조와 시간 비율 설정이 맞지 않습니다" }
 
-            val resized = Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
+            val preserveFrameAspect = manifest.modelTask == ModelTask.FRAME_INTERPOLATION
+            val preparedFirst = prepareBitmap(bitmap, inputWidth, inputHeight, preserveFrameAspect)
             val pixels = IntArray(inputWidth * inputHeight)
             try {
-                resized.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
+                preparedFirst.bitmap.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
             } finally {
-                if (resized !== bitmap) resized.recycle()
+                if (preparedFirst.bitmap !== bitmap) preparedFirst.bitmap.recycle()
             }
             writeImageTensor(inputs[0], pixels, inputSpec, inputType, mask = false)
 
@@ -153,12 +154,19 @@ internal object CompiledModelRunner {
                 require(secondSpec.width > 0 && secondSpec.height > 0 && secondSpec.channels in 1..3) {
                     "두 번째 입력 이미지 형상을 지원하지 않습니다"
                 }
-                val scaledSecond = Bitmap.createScaledBitmap(secondBitmap, secondSpec.width, secondSpec.height, true)
+                val preparedSecond = prepareBitmap(
+                    secondBitmap,
+                    secondSpec.width,
+                    secondSpec.height,
+                    preserveAspect = isFrameInput,
+                )
                 val secondPixels = IntArray(secondSpec.width * secondSpec.height)
                 try {
-                    scaledSecond.getPixels(secondPixels, 0, secondSpec.width, 0, 0, secondSpec.width, secondSpec.height)
+                    preparedSecond.bitmap.getPixels(
+                        secondPixels, 0, secondSpec.width, 0, 0, secondSpec.width, secondSpec.height,
+                    )
                 } finally {
-                    if (scaledSecond !== secondBitmap) scaledSecond.recycle()
+                    if (preparedSecond.bitmap !== secondBitmap) preparedSecond.bitmap.recycle()
                 }
                 writeImageTensor(inputs[1], secondPixels, secondSpec, inputType, mask = isMaskInput)
             } else if (manifest.modelTask == ModelTask.OBJECT_REMOVAL) {
@@ -223,7 +231,20 @@ internal object CompiledModelRunner {
             }
 
             val produced = Bitmap.createBitmap(outputPixels, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-            val output = if (manifest.modelTask == ModelTask.SUPER_RESOLUTION &&
+            val output = if (manifest.modelTask == ModelTask.FRAME_INTERPOLATION && preserveFrameAspect) {
+                val left = (preparedFirst.contentLeft * outputWidth.toFloat() / inputWidth.toFloat())
+                    .toInt().coerceIn(0, outputWidth - 1)
+                val top = (preparedFirst.contentTop * outputHeight.toFloat() / inputHeight.toFloat())
+                    .toInt().coerceIn(0, outputHeight - 1)
+                val cropWidth = (preparedFirst.contentWidth * outputWidth.toFloat() / inputWidth.toFloat())
+                    .toInt().coerceIn(1, outputWidth - left)
+                val cropHeight = (preparedFirst.contentHeight * outputHeight.toFloat() / inputHeight.toFloat())
+                    .toInt().coerceIn(1, outputHeight - top)
+                val content = Bitmap.createBitmap(produced, left, top, cropWidth, cropHeight)
+                if (content !== produced) produced.recycle()
+                if (content.width == bitmap.width && content.height == bitmap.height) content
+                else Bitmap.createScaledBitmap(content, bitmap.width, bitmap.height, true).also { content.recycle() }
+            } else if (manifest.modelTask == ModelTask.SUPER_RESOLUTION &&
                 (outputWidth > inputWidth || outputHeight > inputHeight)
             ) {
                 // Preserve the model's spatial scale. Map the fixed model-tensor scale back to
@@ -248,6 +269,42 @@ internal object CompiledModelRunner {
             outputs.forEach { runCatching { it.close() } }
             runCatching { compiled.close() }
         }
+    }
+
+    private data class PreparedBitmap(
+        val bitmap: Bitmap,
+        val contentLeft: Int,
+        val contentTop: Int,
+        val contentWidth: Int,
+        val contentHeight: Int,
+    )
+
+    /**
+     * RIFE-style fixed-ratio inputs are letterboxed instead of stretched. The output is cropped
+     * back to the unpadded content rectangle, preserving the original clip's aspect ratio.
+     */
+    private fun prepareBitmap(
+        source: Bitmap,
+        width: Int,
+        height: Int,
+        preserveAspect: Boolean,
+    ): PreparedBitmap {
+        if (!preserveAspect) {
+            val scaled = Bitmap.createScaledBitmap(source, width, height, true)
+            return PreparedBitmap(scaled, 0, 0, width, height)
+        }
+        val scale = minOf(width.toFloat() / source.width, height.toFloat() / source.height)
+        val contentWidth = (source.width * scale).toInt().coerceIn(1, width)
+        val contentHeight = (source.height * scale).toInt().coerceIn(1, height)
+        val left = (width - contentWidth) / 2
+        val top = (height - contentHeight) / 2
+        val scaled = Bitmap.createScaledBitmap(source, contentWidth, contentHeight, true)
+        val canvasBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(canvasBitmap)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        canvas.drawBitmap(scaled, left.toFloat(), top.toFloat(), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        if (scaled !== source) scaled.recycle()
+        return PreparedBitmap(canvasBitmap, left, top, contentWidth, contentHeight)
     }
 
     private data class ImageTensorSpec(
