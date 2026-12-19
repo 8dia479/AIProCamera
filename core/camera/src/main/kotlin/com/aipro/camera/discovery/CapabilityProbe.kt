@@ -51,6 +51,16 @@ object CapabilityProbe {
 
         val rawSizes = map?.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR)?.map { it.toInfo() } ?: emptyList()
         val jpegSizes = map?.getOutputSizes(android.graphics.ImageFormat.JPEG)?.map { it.toInfo() } ?: emptyList()
+        val maximumResolutionMap = if (
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            capabilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR)
+        ) {
+            characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+        } else null
+        val maximumResolutionJpegSizes = maximumResolutionMap
+            ?.getOutputSizes(android.graphics.ImageFormat.JPEG)
+            ?.map { it.toInfo() }
+            .orEmpty()
         val yuvSizes = map?.getOutputSizes(android.graphics.ImageFormat.YUV_420_888)?.map { it.toInfo() } ?: emptyList()
         val videoSizes = map?.getOutputSizes(android.media.MediaRecorder::class.java)?.map { it.toInfo() } ?: emptyList()
 
@@ -145,6 +155,7 @@ object CapabilityProbe {
             rawSupported = rawSizes.isNotEmpty() && capabilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW),
             rawSizes = rawSizes,
             jpegSizes = jpegSizes,
+            maximumResolutionJpegSizes = maximumResolutionJpegSizes,
             heifSupported = heifSupported,
             jpegRSupported = jpegRSupported,
             yuvSizes = yuvSizes,
