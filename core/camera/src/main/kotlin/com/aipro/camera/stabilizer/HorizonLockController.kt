@@ -43,7 +43,12 @@ class HorizonLockController(context: Context) : SensorEventListener {
     @Volatile
     var onSample: ((timestampNanos: Long, rollDegrees: Float) -> Unit)? = null
 
+    /** Full 3-axis pose used by the action crop controller. */
+    @Volatile
+    var onMotionSample: ((timestampNanos: Long, pitchDegrees: Float, yawDegrees: Float, rollDegrees: Float) -> Unit)? = null
+
     private val rotationMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
 
     private val _rollDegrees = MutableStateFlow(0f)
     val rollDegrees: StateFlow<Float> = _rollDegrees.asStateFlow()
@@ -151,10 +156,15 @@ class HorizonLockController(context: Context) : SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!_active.value) return
+        var pitchDegrees = 0f
+        var yawDegrees = 0f
         val roll = if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
             // The rotation vector fuses gyro + gravity in 3-D. Extract gravity direction
             // in device coordinates, then calculate the camera horizon angle in the screen plane.
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientationAngles)
+            yawDegrees = Math.toDegrees(orientationAngles[0].toDouble()).toFloat()
+            pitchDegrees = Math.toDegrees(orientationAngles[1].toDouble()).toFloat()
             val gx = rotationMatrix[6]
             val gy = rotationMatrix[7]
             if (hypot(gx.toDouble(), gy.toDouble()) < 0.05) {
@@ -179,6 +189,7 @@ class HorizonLockController(context: Context) : SensorEventListener {
         // the UI flow. Publishing the UI angle at 120 Hz is enough for smooth display rotation and
         // avoids flooding the main thread when the HAL reports 400–1000 Hz.
         runCatching { onSample?.invoke(event.timestamp, roll) }
+        runCatching { onMotionSample?.invoke(event.timestamp, pitchDegrees, yawDegrees, roll) }
         if (lastPublishedTimestampNanos == 0L || event.timestamp - lastPublishedTimestampNanos >= 8_333_333L) {
             _rollDegrees.value = roll
             lastPublishedTimestampNanos = event.timestamp
