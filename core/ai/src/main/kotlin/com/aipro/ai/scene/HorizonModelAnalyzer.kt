@@ -14,7 +14,7 @@ import java.nio.ByteOrder
  * Optional neural horizon estimator.
  *
  * Model contract: one FLOAT32 NHWC tensor [1,H,W,1] containing normalized luma [0,1];
- * one FLOAT32 output tensor with exactly two values [angleDegrees, confidence].
+ * one FLOAT32 output tensor with exactly two values [imageAngleDegreesClockwiseYDown, confidence].
  * The model is user-installed under HORIZON_ESTIMATION. This class never labels the
  * classical Sobel estimator as AI and returns null when no compatible neural model exists.
  */

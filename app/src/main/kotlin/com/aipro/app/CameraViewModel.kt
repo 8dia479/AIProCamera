@@ -195,6 +195,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val videoScheduler = VideoEnhanceScheduler(app)
 
     private val horizonController = HorizonLockController(app)
+    private val _horizonRollFlow = MutableStateFlow(0f)
     private var actionModeOwnsHorizonLock = false
     private val recordingHorizonSamples = mutableListOf<HorizonSample>()
     private var lastHorizonSampleUs = 0L
@@ -315,6 +316,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
             val fusedRoll = if (lockEnabled) fusedHorizonRoll(roll, timestampNanos) else 0f
             controller.setHorizonRoll(fusedRoll)
+            _horizonRollFlow.value = fusedRoll
             val startedAt = recordingSensorStartNanos
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
@@ -643,6 +645,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // Disable the state before clearing the engine value so any final in-flight sensor
             // callback also observes the disabled flag and writes zero.
             _ui.update { it.copy(horizonLock = false, horizonStatus = "꺼짐", horizonRollDegrees = 0f) }
+            _horizonRollFlow.value = 0f
+            latestAiHorizonEstimate = null
             controller.setHorizonRoll(0f)
             controller.setHorizonLockEnabled(false)
             actionModeOwnsHorizonLock = false
@@ -672,7 +676,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Live roll for the preview transform; collected off the recomposition path. */
-    val horizonRollFlow: kotlinx.coroutines.flow.StateFlow<Float> get() = horizonController.rollDegrees
+    val horizonRollFlow: StateFlow<Float> = _horizonRollFlow.asStateFlow()
 
     private fun fusedHorizonRoll(imuRollDegrees: Float, timestampNanos: Long): Float {
         val camera = controller.activeCamera.value
@@ -1439,6 +1443,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { horizonController.stop() }
             controller.setHorizonLockEnabled(false)
             controller.setHorizonRoll(0f)
+            _horizonRollFlow.value = 0f
+            latestAiHorizonEstimate = null
             _ui.update { it.copy(horizonLock = false, horizonRollDegrees = 0f, horizonStatus = "꺼짐") }
         }
         _ui.update {
