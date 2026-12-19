@@ -43,6 +43,8 @@ internal class VideoSegmentEncoder(
     private val frameRate: Int = 30,
     private val slowMotionSpeed: Float = 1.0f,
     private val frameInterpolator: ((previous: android.graphics.Bitmap, next: android.graphics.Bitmap, fractions: List<Float>) -> List<android.graphics.Bitmap>?)? = null,
+    private val frameUpscaler: ((source: android.graphics.Bitmap) -> android.graphics.Bitmap?)? = null,
+    private val upscaleFactor: Int = 1,
 ) {
 
     data class SegmentResult(
@@ -94,8 +96,10 @@ internal class VideoSegmentEncoder(
 
             val encoderMime = MediaFormat.MIMETYPE_VIDEO_AVC
             encoder = MediaCodec.createEncoderByType(encoderMime)
+            val outputWidth = width * upscaleFactor
+            val outputHeight = height * upscaleFactor
             encoder.configure(
-                encoderFormat(encoderMime, width, height),
+                encoderFormat(encoderMime, outputWidth, outputHeight),
                 null,
                 null,
                 MediaCodec.CONFIGURE_FLAG_ENCODE,
@@ -113,6 +117,9 @@ internal class VideoSegmentEncoder(
 
             require(slowMotionSpeed >= 0.999f || frameInterpolator != null) {
                 "AI 프레임 보간 모델이 없어 슬로모션을 처리할 수 없습니다"
+            }
+            require(upscaleFactor == 1 || (upscaleFactor == 2 && frameUpscaler != null)) {
+                "AI 2x 업스케일 모델이 준비되지 않았습니다"
             }
             if (slowMotionSpeed < 0.999f && width.toLong() * height > MAX_AI_SLOW_MOTION_PIXELS) {
                 throw IllegalStateException("AI 슬로모션은 현재 FHD 이하 영상만 지원합니다")
@@ -196,8 +203,12 @@ internal class VideoSegmentEncoder(
         var previousSourceTimeUs = startUs
         val filter = HorizonFilter()
         val frameAspect = width.toFloat() / height.coerceAtLeast(1)
-        val texelX = 1f / width.toFloat()
-        val texelY = 1f / height.toFloat()
+        val outputWidth = width * upscaleFactor
+        val outputHeight = height * upscaleFactor
+        val sourceTexelX = 1f / width.toFloat()
+        val sourceTexelY = 1f / height.toFloat()
+        val outputTexelX = 1f / outputWidth.toFloat()
+        val outputTexelY = 1f / outputHeight.toFloat()
 
         fun drainEncoderOutput() {
             while (true) {
@@ -264,22 +275,52 @@ internal class VideoSegmentEncoder(
                         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                         if (slowMotionSpeed >= 0.999f) {
                             // Normal-speed SDR transcode: one output frame per source frame.
-                            val rollRadians = Math.toRadians(rollAt(ptsUs).toDouble()).toFloat()
-                            val fillZoom = filter.fillZoom(rollRadians, frameAspect)
-                            shader.draw(
-                                textureId = outputSurface.textureId,
-                                texMatrix = texMatrix,
-                                tone = tone,
-                                rollRadians = rollRadians,
-                                zoom = fillZoom,
-                                texelWidth = texelX,
-                                texelHeight = texelY,
-                                aspect = frameAspect,
-                            )
-                            egl.setPresentationTime(eglSurface, (ptsUs - startUs) * 1_000L)
-                            if (!egl.swapBuffers(eglSurface)) {
-                                AiproLog.e(TAG, "swapBuffers 실패")
-                                break
+                            if (upscaleFactor > 1) {
+                                val original = readSourceFrame(
+                                    shader = shader,
+                                    textureId = outputSurface.textureId,
+                                    texMatrix = texMatrix,
+                                    width = width,
+                                    height = height,
+                                    aspect = frameAspect,
+                                    texelWidth = sourceTexelX,
+                                    texelHeight = sourceTexelY,
+                                )
+                                val upscaled = frameUpscaler?.invoke(original)
+                                    ?: throw IllegalStateException("AI 동영상 업스케일 추론 실패")
+                                original.recycle()
+                                drawSlowMotionOutputFrame(
+                                    bitmap = upscaled,
+                                    sourceTimeUs = ptsUs,
+                                    startUs = startUs,
+                                    speed = 1f,
+                                    shader = shader,
+                                    egl = egl,
+                                    eglSurface = eglSurface,
+                                    filter = filter,
+                                    frameAspect = frameAspect,
+                                    texelX = outputTexelX,
+                                    texelY = outputTexelY,
+                                )
+                                upscaled.recycle()
+                            } else {
+                                val rollRadians = Math.toRadians(rollAt(ptsUs).toDouble()).toFloat()
+                                val fillZoom = filter.fillZoom(rollRadians, frameAspect)
+                                shader.draw(
+                                    textureId = outputSurface.textureId,
+                                    texMatrix = texMatrix,
+                                    tone = tone,
+                                    rollRadians = rollRadians,
+                                    zoom = fillZoom,
+                                    texelWidth = outputTexelX,
+                                    texelHeight = outputTexelY,
+                                    aspect = frameAspect,
+                                )
+                                egl.setPresentationTime(eglSurface, (ptsUs - startUs) * 1_000L)
+                                if (!egl.swapBuffers(eglSurface)) {
+                                    AiproLog.e(TAG, "swapBuffers 실패")
+                                    break
+                                }
                             }
                             ++frames
                         } else {
@@ -339,8 +380,8 @@ internal class VideoSegmentEncoder(
                                         eglSurface = eglSurface,
                                         filter = filter,
                                         frameAspect = frameAspect,
-                                        texelX = texelX,
-                                        texelY = texelY,
+                                        texelX = outputTexelX,
+                                        texelY = outputTexelY,
                                     )
                                     ++frames
                                     frame.recycle()
