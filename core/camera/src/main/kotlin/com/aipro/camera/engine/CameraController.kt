@@ -113,6 +113,9 @@ class CameraController(context: Context) {
 
     /** Optional copied luma frames for app-layer on-device inference; never run AI on the camera callback thread. */
     @Volatile
+    var horizonAiEnabled: Boolean = false
+
+    @Volatile
     var onHorizonLumaFrame: ((bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int, timestampNanos: Long) -> Unit)? = null
 
     private val horizonEstimator = VisualHorizonEstimator()
@@ -1832,7 +1835,7 @@ class CameraController(context: Context) {
 
                 // Copy only at a low rate; inference runs on the app's dedicated worker, not
                 // the Camera2 callback thread. The Image plane becomes invalid after close().
-                if (timestamp > 0L && timestamp - lastAiHorizonFrameNanos >= 200_000_000L) {
+                if (horizonAiEnabled && timestamp > 0L && timestamp - lastAiHorizonFrameNanos >= 200_000_000L) {
                     val callback = onHorizonLumaFrame
                     if (callback != null) {
                         lastAiHorizonFrameNanos = timestamp

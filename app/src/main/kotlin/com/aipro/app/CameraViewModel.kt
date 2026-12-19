@@ -206,6 +206,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<CameraUiState> = _ui.asStateFlow()
 
     init {
+        controller.horizonAiEnabled = modelManager.modelFor(ModelTask.HORIZON_ESTIMATION) != null
         val style = settings.uiStyle
         val rotationMode = settings.previewRotationMode
         settings.lastAspectRatio
@@ -1849,6 +1850,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 modelManager.install(uri, task, displayName)
             }
             result.onSuccess { manifest ->
+                controller.horizonAiEnabled = modelManager.modelFor(ModelTask.HORIZON_ESTIMATION) != null
                 val models = modelManager.installed()
                 _ui.update {
                     it.copy(
@@ -1865,6 +1867,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun removeModel(id: String) {
         viewModelScope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { modelManager.remove(id) }
+            controller.horizonAiEnabled = modelManager.modelFor(ModelTask.HORIZON_ESTIMATION) != null
             _ui.update { it.copy(installedModels = modelManager.installed()) }
         }
     }
@@ -1882,6 +1885,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun consumeMessage() = _ui.update { it.copy(message = null) }
 
     override fun onCleared() {
+        controller.horizonAiEnabled = false
         controller.onHorizonLumaFrame = null
         horizonModelAnalyzer.close()
         // Release the sensor HandlerThread as well as camera/AI resources; otherwise recreating the
