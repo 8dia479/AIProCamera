@@ -241,8 +241,9 @@ internal class VideoSegmentEncoder(
             }
         }
 
-        while (!encoderDone) {
-            if (!inputDone) {
+        try {
+            while (!encoderDone) {
+                if (!inputDone) {
                 val inIndex = decoder.dequeueInputBuffer(10_000)
                 if (inIndex >= 0) {
                     val buffer: ByteBuffer = decoder.getInputBuffer(inIndex) ?: ByteBuffer.allocate(0)
@@ -453,8 +454,10 @@ internal class VideoSegmentEncoder(
                     encoder.queueInputBuffer(signal, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 }
             }
+            }
+        } finally {
+            previousSourceFrame?.recycle()
         }
-        previousSourceFrame?.recycle()
         return SegmentResult(frames = frames, startUs = startUs, endUs = endUs, usedGl = true, audioCopied = false)
     }
 
@@ -470,7 +473,6 @@ internal class VideoSegmentEncoder(
         val info = MediaCodec.BufferInfo()
         val buffer = ByteBuffer.allocate(256 * 1024)
         while (true) {
-            buffer.clear()
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
