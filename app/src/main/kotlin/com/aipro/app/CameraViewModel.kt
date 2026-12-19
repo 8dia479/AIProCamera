@@ -121,6 +121,10 @@ data class CameraUiState(
     val supportedRatios: List<AspectRatioOption> = AspectRatioOption.entries,
     val videoResolution: SizeInfo? = null,
     val videoFps: Int = 60,
+    val videoHdr10PlusSupported: Boolean = false,
+    val videoHdr10PlusEnabled: Boolean = false,
+    val videoFlatLogSupported: Boolean = false,
+    val videoFlatLogEnabled: Boolean = false,
     val photoResolution: SizeInfo? = null,
     val showRatioSheet: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
@@ -213,6 +217,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             supportedRatios = controller.supportedRatios(video = active.mode == CaptureMode.VIDEO),
                             videoResolution = controller.selectedVideoResolution(),
                             videoFps = controller.selectedVideoFps(),
+                            videoHdr10PlusSupported = controller.isVideoHdr10PlusSupported(),
+                            videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
+                            videoFlatLogSupported = controller.isVideoFlatLogSupported(),
+                            videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
                             photoResolution = controller.selectedPhotoResolution(),
                         )
                     }
@@ -571,6 +579,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 videoResolution = controller.selectedVideoResolution(),
                 videoFps = controller.selectedVideoFps(),
+                videoHdr10PlusSupported = controller.isVideoHdr10PlusSupported(),
+                videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
+                videoFlatLogSupported = controller.isVideoFlatLogSupported(),
+                videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
                 message = "동영상 해상도 ${size.width}×${size.height}",
             )
         }
@@ -587,10 +599,51 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (!controller.setVideoFps(fps)) return
+        if (fps >= 120 && controller.isVideoHdr10PlusEnabled()) {
+            controller.setVideoHdr10PlusEnabled(false)
+        }
         _ui.update {
             it.copy(
                 videoFps = controller.selectedVideoFps(),
-                message = if (fps >= 120) "고속 촬영 ${fps}fps · 화질/화각 저하 가능" else "동영상 ${fps}fps",
+                videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
+                videoHdr10PlusSupported = controller.isVideoHdr10PlusSupported(),
+                message = if (fps >= 120) "고속 촬영 ${fps}fps · HDR10+ 및 일부 안정화 기능 비활성화 · 화질/화각 저하 가능" else "동영상 ${fps}fps",
+            )
+        }
+    }
+
+    fun setVideoHdr10PlusEnabled(enabled: Boolean) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (enabled && _ui.value.videoFps >= 120) {
+            _ui.update { it.copy(message = "HDR10+는 120/240fps 고속 촬영과 동시에 사용할 수 없어.") }
+            return
+        }
+        if (!controller.setVideoHdr10PlusEnabled(enabled)) {
+            _ui.update { it.copy(message = "이 카메라/해상도/FPS 조합에서 HDR10+ HEVC Main10을 사용할 수 없어.") }
+            return
+        }
+        if (enabled) controller.setVideoFlatLogEnabled(false)
+        _ui.update {
+            it.copy(
+                videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
+                videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
+                message = if (enabled) "HDR10+ HEVC Main10 촬영 준비됨" else "HDR10+ 꺼짐 · SDR 촬영",
+            )
+        }
+    }
+
+    fun setVideoFlatLogEnabled(enabled: Boolean) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (!controller.setVideoFlatLogEnabled(enabled)) {
+            _ui.update { it.copy(message = "카메라가 사용자 정의 톤맵 커브를 지원하지 않아.") }
+            return
+        }
+        if (enabled) controller.setVideoHdr10PlusEnabled(false)
+        _ui.update {
+            it.copy(
+                videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
+                videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
+                message = if (enabled) "Flat/LOG 스타일 켜짐 · 제조사 네이티브 LOG가 아닌 톤맵 커브" else "Flat/LOG 스타일 꺼짐",
             )
         }
     }
