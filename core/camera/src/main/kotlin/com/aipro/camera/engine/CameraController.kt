@@ -154,7 +154,10 @@ class CameraController(context: Context) {
 
     /** Sensor pose drives a bounded crop-window offset while the encoder canvas stays fixed. */
     fun setActionMotion(pitchDegrees: Float, yawDegrees: Float) {
-        if (!actionMode || mode != CaptureMode.VIDEO) return
+        // Camera2 constrained-high-speed sessions reject ordinary setRepeatingRequest updates.
+        // Their fixed high-speed burst path keeps recording stable; sensor-driven crop resumes
+        // for regular frame rates.
+        if (!actionMode || mode != CaptureMode.VIDEO || recordingHighSpeed) return
         if (!pitchDegrees.isFinite() || !yawDegrees.isFinite()) return
         if (!actionReferenceSet) {
             actionReferencePitch = pitchDegrees
