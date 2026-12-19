@@ -26,7 +26,7 @@ class FrameInterpolationRunner(
 
     fun isReady(): Boolean {
         val manifest = models.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return false
-        if (manifest.inputShapes.size < 2 || manifest.outputShape.size < 4) return false
+        if (manifest.inputShapes.size != 2 || manifest.outputShape.size < 4) return false
         val first = manifest.inputShapes[0]
         val second = manifest.inputShapes[1]
         return first.size >= 4 && second.size >= 4 &&
