@@ -3,6 +3,7 @@ package com.aipro.camera
 import com.aipro.camera.stabilizer.HorizonFusion
 import com.aipro.camera.stabilizer.VisualHorizonEstimator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HorizonFusionTest {
@@ -36,7 +37,7 @@ class HorizonFusionTest {
     fun `neural estimate contributes bounded correction`() {
         val ai = HorizonFusion.VisionEstimate(-12f, 0.95f, NOW)
         val fused = HorizonFusion.fuse(0f, null, ai, NOW, false)
-        assert(fused in 0f..2.5f)
+        assertEquals(1.75f, fused, 0.03f)
     }
 
     @Test
