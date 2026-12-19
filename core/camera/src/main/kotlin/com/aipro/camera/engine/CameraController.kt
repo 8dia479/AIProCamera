@@ -53,6 +53,7 @@ import com.aipro.common.ShootingPurpose
 import com.aipro.nativebridge.NativeMath
 import com.aipro.nativebridge.NativeMultiFrame
 import kotlinx.coroutines.CompletableDeferred
+import com.aipro.camera.stabilizer.VisualHorizonEstimator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +110,12 @@ class CameraController(context: Context) {
 
     private val _frameInfo = MutableStateFlow(FrameInfo())
     val frameInfo: StateFlow<FrameInfo> = _frameInfo.asStateFlow()
+
+    private val horizonEstimator = VisualHorizonEstimator()
+    private val _visualHorizon = MutableStateFlow(VisualHorizonEstimator.Estimate())
+    /** Camera-frame visual estimate; confidence-gated and intentionally separate from sensor roll. */
+    val visualHorizon: StateFlow<VisualHorizonEstimator.Estimate> = _visualHorizon.asStateFlow()
+    @Volatile private var lastVisualHorizonAnalysisNanos = 0L
 
     private val _previewGeometry = MutableStateFlow<PreviewGeometry?>(null)
     val previewGeometry: StateFlow<PreviewGeometry?> = _previewGeometry.asStateFlow()
@@ -1799,6 +1806,23 @@ class CameraController(context: Context) {
             val mean = NativeMath.meanLuma(buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
             if (histogram != null) {
                 _frameInfo.value = _frameInfo.value.copy(histogram = histogram, meanLuma = mean)
+            }
+
+            // Run visual horizon analysis at up to 10 Hz, independently of the UI histogram.
+            // Image timestamps are in the camera/sensor monotonic time domain.
+            val timestamp = image.timestamp
+            if (timestamp <= 0L || lastVisualHorizonAnalysisNanos == 0L ||
+                timestamp - lastVisualHorizonAnalysisNanos >= 100_000_000L
+            ) {
+                lastVisualHorizonAnalysisNanos = timestamp
+                val estimate = horizonEstimator.estimate(
+                    buffer = plane.buffer,
+                    width = image.width,
+                    height = image.height,
+                    rowStride = plane.rowStride,
+                    pixelStride = plane.pixelStride,
+                )
+                _visualHorizon.value = estimate.copy(timestampNanos = timestamp)
             }
         }
         image.close()
