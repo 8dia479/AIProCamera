@@ -190,7 +190,7 @@ private fun FlexQuickAction(label: String, active: Boolean, onClick: () -> Unit)
 @Composable
 private fun GalaxyPreview(state: CameraUiState, vm: CameraViewModel) {
     val config = LocalConfiguration.current
-    val coverDisplay = config.screenWidthDp < 320 || config.screenHeightDp < 500
+    val coverDisplay = config.screenWidthDp < 390 || config.screenHeightDp < 700
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Use this camera viewport (including Flex/foldable layouts), not the full display bounds.
         val portrait = maxHeight >= maxWidth
@@ -256,7 +256,7 @@ fun GalaxyTopBar(
             )
         }
         val config = LocalConfiguration.current
-        if (config.screenWidthDp < 320 || config.screenHeightDp < 500) {
+        if (config.screenWidthDp < 390 || config.screenHeightDp < 700) {
             Text(
                 if (state.coverFillPreview) "채우기" else "맞춤",
                 color = GalaxyYellow,
