@@ -309,9 +309,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val startedAt = recordingSensorStartNanos
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
+                val recordedRoll = if (_ui.value.horizonLock && horizonController.isSupported) roll else 0f
                 synchronized(recordingHorizonSamples) {
                     if (timeUs > lastHorizonSampleUs) {
-                        recordingHorizonSamples += HorizonSample(timeUs, roll)
+                        recordingHorizonSamples += HorizonSample(timeUs, recordedRoll)
                         lastHorizonSampleUs = timeUs
                     }
                 }
@@ -613,6 +614,19 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         } else {
+            // Close the video stabilization curve at the exact time the user disables the lock.
+            // Without this zero sample, the post-processor would hold the last non-zero roll until
+            // the end of the clip even though the feature had been switched off.
+            val recordingStart = recordingSensorStartNanos
+            if (recordingStart > 0L) {
+                val timeUs = ((System.nanoTime() - recordingStart).coerceAtLeast(0L)) / 1_000L
+                synchronized(recordingHorizonSamples) {
+                    if (timeUs > lastHorizonSampleUs) {
+                        recordingHorizonSamples += HorizonSample(timeUs, 0f)
+                        lastHorizonSampleUs = timeUs
+                    }
+                }
+            }
             runCatching { horizonController.stop() }
                 .onFailure { AiproLog.e("ViewModel", "horizon lock stop failed", it) }
             // Disable the state before clearing the engine value so any final in-flight sensor
@@ -1721,7 +1735,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val recordedRoll = synchronized(recordingHorizonSamples) {
                 if (sensorStart > 0L) {
                     val endUs = ((System.nanoTime() - sensorStart).coerceAtLeast(0L)) / 1_000L
-                    recordingHorizonSamples += HorizonSample(endUs, horizonController.rollDegrees.value)
+                    val finalRoll = if (_ui.value.horizonLock && horizonController.isSupported) {
+                        horizonController.rollDegrees.value
+                    } else 0f
+                    recordingHorizonSamples += HorizonSample(endUs, finalRoll)
                 }
                 recordingHorizonSamples.toList().also {
                     recordingHorizonSamples.clear()
