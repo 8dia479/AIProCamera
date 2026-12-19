@@ -71,6 +71,9 @@ import java.util.UUID
 
 enum class GalleryMediaType { PHOTO, VIDEO }
 
+data class EraseMaskPoint(val x: Float, val y: Float)
+data class EraseMaskStroke(val points: List<EraseMaskPoint>)
+
 data class GalleryItem(
     val uri: String,
     val type: GalleryMediaType,
@@ -717,6 +720,146 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { read(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), GalleryMediaType.PHOTO) }
         runCatching { read(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), GalleryMediaType.VIDEO) }
         return result.sortedByDescending { it.dateAddedSeconds }
+    }
+
+    fun isLocalObjectRemovalReady(): Boolean {
+        val model = modelManager.modelFor(ModelTask.OBJECT_REMOVAL) ?: return false
+        return model.inputShapes.size >= 2 &&
+            model.inputShapes[0].size >= 4 &&
+            model.inputShapes[1].size >= 4
+    }
+
+    /**
+     * Builds a full-resolution mask from the user's brush strokes and invokes an installed local
+     * two-input inpainting model. White mask = region to replace; black = preserve.
+     */
+    fun eraseGalleryItem(
+        item: GalleryItem,
+        strokes: List<EraseMaskStroke>,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        brushWidthPx: Float = 42f,
+    ) {
+        if (item.type != GalleryMediaType.PHOTO) return
+        if (!isLocalObjectRemovalReady()) {
+            _ui.update {
+                it.copy(message = "AI 지우개 모델이 필요해. AI 처리에서 OBJECT_REMOVAL용 이미지+마스크 2입력 모델을 설치해.")
+            }
+            return
+        }
+        if (strokes.isEmpty() || viewportWidth <= 0f || viewportHeight <= 0f) {
+            _ui.update { it.copy(message = "지울 부분을 브러시로 먼저 칠해줘.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val source = captureSource.loadBitmap(item.uri, maxDimension = 4096)
+            if (source == null) {
+                withContext(Dispatchers.Main) { _ui.update { it.copy(message = "원본 사진을 읽을 수 없어.") } }
+                return@launch
+            }
+            var mask: android.graphics.Bitmap? = null
+            var output: android.graphics.Bitmap? = null
+            try {
+                mask = createEraseMask(
+                    source = source,
+                    strokes = strokes,
+                    viewportWidth = viewportWidth,
+                    viewportHeight = viewportHeight,
+                    brushWidthPx = brushWidthPx,
+                )
+                output = withContext(Dispatchers.Default) {
+                    enhancer.eraseObjects(
+                        source = source,
+                        mask = mask!!,
+                        threads = governor.recommendedThreads(),
+                        backend = _ui.value.aiBackend.selected,
+                    )
+                } ?: error("AI 지우개 추론 실패 · 모델 입력 형식과 가속기 지원을 확인해줘.")
+                val target = sink.createImageTarget("image/jpeg", CameraController.ENHANCED_IMAGE_DIR, "jpg")
+                try {
+                    target.outputStream.use { stream ->
+                        check(output!!.compress(android.graphics.Bitmap.CompressFormat.JPEG, 98, stream)) {
+                            "AI 지우개 결과 JPEG 저장 실패"
+                        }
+                    }
+                    target.close()
+                } catch (error: Throwable) {
+                    runCatching { target.close() }
+                    runCatching { sink.delete(target.uri) }
+                    throw error
+                }
+                val updated = withContext(Dispatchers.Main) {
+                    queryAppGallery().also { items ->
+                        _ui.update {
+                            it.copy(
+                                galleryItems = items,
+                                message = "로컬 AI 지우개 완료 · 원본 보존 · ${output!!.width}×${output!!.height}",
+                            )
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                AiproLog.e("Gallery", "local object removal failed", error)
+                withContext(Dispatchers.Main) {
+                    _ui.update { it.copy(message = "AI 지우개 실패: ${error.message}") }
+                }
+            } finally {
+                source.recycle()
+                mask?.recycle()
+                output?.recycle()
+            }
+        }
+    }
+
+    private fun createEraseMask(
+        source: android.graphics.Bitmap,
+        strokes: List<EraseMaskStroke>,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        brushWidthPx: Float,
+    ): android.graphics.Bitmap {
+        val mask = android.graphics.Bitmap.createBitmap(
+            source.width, source.height, android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val canvas = android.graphics.Canvas(mask)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        val scale = minOf(
+            viewportWidth / source.width.toFloat(),
+            viewportHeight / source.height.toFloat(),
+        ).coerceAtLeast(0.0001f)
+        val renderedWidth = source.width * scale
+        val renderedHeight = source.height * scale
+        val offsetX = (viewportWidth - renderedWidth) / 2f
+        val offsetY = (viewportHeight - renderedHeight) / 2f
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+            strokeWidth = (brushWidthPx / scale).coerceIn(2f, minOf(source.width, source.height) * 0.2f)
+        }
+        fun map(point: EraseMaskPoint): android.graphics.PointF? {
+            val x = (point.x - offsetX) / scale
+            val y = (point.y - offsetY) / scale
+            if (x < 0f || y < 0f || x >= source.width || y >= source.height) return null
+            return android.graphics.PointF(x, y)
+        }
+        for (stroke in strokes) {
+            val points = stroke.points.mapNotNull(::map)
+            if (points.size == 1) {
+                canvas.drawCircle(points[0].x, points[0].y, paint.strokeWidth / 2f, paint.apply {
+                    style = android.graphics.Paint.Style.FILL
+                })
+                paint.style = android.graphics.Paint.Style.STROKE
+            } else if (points.size > 1) {
+                val path = android.graphics.Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    points.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                canvas.drawPath(path, paint)
+            }
+        }
+        return mask
     }
 
     /** Manual SDR photo grade; saves a separate copy and leaves the original untouched. */
