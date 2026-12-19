@@ -108,7 +108,7 @@ class MediaStoreSink(private val context: Context) : MediaSink {
         }
         context.contentResolver.update(
             Uri.parse(uri),
-            ContentValues().apply { put(MediaStore.Video.VideoColumns.DESCRIPTION, description) },
+            ContentValues().apply { put(MediaStore.MediaColumns.TITLE, description) },
             null,
             null,
         ) > 0
