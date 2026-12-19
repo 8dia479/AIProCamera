@@ -969,6 +969,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         slowMotionSpeed: Float = 1.0f,
         aiUpscale2x: Boolean = false,
         aiDeblur: Boolean = false,
+        photoPurpose: ShootingPurpose? = null,
     ) {
         when (item.type) {
             GalleryMediaType.PHOTO -> {
@@ -976,7 +977,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     id = UUID.randomUUID().toString(),
                     createdAtEpochMs = item.dateAddedSeconds * 1_000L,
                     mode = CaptureMode.PHOTO.name,
-                    shootingPurpose = _ui.value.purpose.name,
+                    shootingPurpose = (photoPurpose ?: _ui.value.purpose).name,
                     nightMode = false,
                     lens = "UNKNOWN",
                     facing = "BACK",
