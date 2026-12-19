@@ -16,13 +16,16 @@ class VideoSuperResolutionRunner(
     fun isReady(): Boolean {
         val manifest = models.modelFor(ModelTask.SUPER_RESOLUTION) ?: return false
         if (manifest.inputShape.size < 4 || manifest.outputShape.size < 4) return false
-        val inHeight = manifest.inputShape[1]
-        val inWidth = manifest.inputShape[2]
-        val outHeight = manifest.outputShape[1]
-        val outWidth = manifest.outputShape[2]
+        val inputNchw = manifest.inputShape[1] in 1..4 && manifest.inputShape[3] > 4
+        val outputNchw = manifest.outputShape[1] in 1..4 && manifest.outputShape[3] > 4
+        val inHeight = if (inputNchw) manifest.inputShape[2] else manifest.inputShape[1]
+        val inWidth = if (inputNchw) manifest.inputShape[3] else manifest.inputShape[2]
+        val outHeight = if (outputNchw) manifest.outputShape[2] else manifest.outputShape[1]
+        val outWidth = if (outputNchw) manifest.outputShape[3] else manifest.outputShape[2]
+        val outChannels = if (outputNchw) manifest.outputShape[1] else manifest.outputShape[3]
         return inWidth > 0 && inHeight > 0 &&
             outWidth >= inWidth * 2 && outHeight >= inHeight * 2 &&
-            manifest.outputShape[3] >= 3
+            outChannels >= 3
     }
 
     /** Returns an exact 2x bitmap, resizing larger model outputs down to the requested 2x target. */
