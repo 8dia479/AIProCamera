@@ -171,7 +171,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val sceneAnalyzer = SceneAnalyzer(modelManager)
     private val enhancer = PhotoEnhancer(modelManager, sceneAnalyzer)
     private val captureSource = MediaStoreCaptureSource(app)
-    private val enhancedDestination = MediaStoreEnhancedDestination(sink)
+    private val enhancedDestination = MediaStoreEnhancedDestination(sink, app)
     private val enhanceQueue = EnhanceQueue(
         enhancer = enhancer,
         sceneAnalyzer = sceneAnalyzer,
