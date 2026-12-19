@@ -152,6 +152,13 @@ class CameraController(context: Context) {
             actionYawDegrees = 0f
             actionFilteredPitch = 0f
             actionFilteredYaw = 0f
+            actionPitchVelocity = 0f
+            actionYawVelocity = 0f
+            actionPreviousTargetPitch = 0f
+            actionPreviousTargetYaw = 0f
+            actionLastSensorTimestampNanos = 0L
+            actionPredictedPitch = 0f
+            actionPredictedYaw = 0f
         }
         handler.post {
             if (device != null) recreateSession()
@@ -162,7 +169,7 @@ class CameraController(context: Context) {
     private fun actionCropZoom(): Float = if (actionMode) 1.25f else 1f
 
     /** Sensor pose drives a bounded crop-window offset while the encoder canvas stays fixed. */
-    fun setActionMotion(pitchDegrees: Float, yawDegrees: Float) {
+    fun setActionMotion(pitchDegrees: Float, yawDegrees: Float, timestampNanos: Long = System.nanoTime()) {
         // Camera2 constrained-high-speed sessions reject ordinary setRepeatingRequest updates.
         // Their fixed high-speed burst path keeps recording stable; sensor-driven crop resumes
         // for regular frame rates.
@@ -178,8 +185,28 @@ class CameraController(context: Context) {
         val targetPitch = normalizeMotionDelta(pitchDegrees - actionReferencePitch)
         val targetYaw = normalizeMotionDelta(yawDegrees - actionReferenceYaw)
         // Smooth sensor noise without adding a full-frame delay; camera requests still update at 60 Hz.
-        actionFilteredPitch += normalizeMotionDelta(targetPitch - actionFilteredPitch) * 0.32f
-        actionFilteredYaw += normalizeMotionDelta(targetYaw - actionFilteredYaw) * 0.32f
+        val dt = if (actionLastSensorTimestampNanos > 0L && timestampNanos > actionLastSensorTimestampNanos) {
+            ((timestampNanos - actionLastSensorTimestampNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+        } else {
+            1f / 60f
+        }
+        val pitchRate = (normalizeMotionDelta(targetPitch - actionPreviousTargetPitch) / dt)
+            .coerceIn(-240f, 240f)
+        val yawRate = (normalizeMotionDelta(targetYaw - actionPreviousTargetYaw) / dt)
+            .coerceIn(-240f, 240f)
+        // Time-based filtering keeps the same response at 100 Hz and 400 Hz sensor rates.
+        // A short velocity prediction compensates sensor-to-camera pipeline latency.
+        val velocityAlpha = 1f - kotlin.math.exp((-dt / 0.055f).toDouble()).toFloat()
+        val positionAlpha = 1f - kotlin.math.exp((-dt / 0.022f).toDouble()).toFloat()
+        actionPitchVelocity += (pitchRate - actionPitchVelocity) * velocityAlpha
+        actionYawVelocity += (yawRate - actionYawVelocity) * velocityAlpha
+        actionFilteredPitch += normalizeMotionDelta(targetPitch - actionFilteredPitch) * positionAlpha
+        actionFilteredYaw += normalizeMotionDelta(targetYaw - actionFilteredYaw) * positionAlpha
+        actionPreviousTargetPitch = targetPitch
+        actionPreviousTargetYaw = targetYaw
+        actionLastSensorTimestampNanos = timestampNanos
+        actionPredictedPitch = actionFilteredPitch + actionPitchVelocity * 0.024f
+        actionPredictedYaw = actionFilteredYaw + actionYawVelocity * 0.024f
         val now = System.nanoTime()
         if (now - lastActionRequestNanos < 16_666_667L) return
         lastActionRequestNanos = now
@@ -270,6 +297,13 @@ class CameraController(context: Context) {
     @Volatile private var actionReferenceYaw: Float = 0f
     @Volatile private var actionFilteredPitch: Float = 0f
     @Volatile private var actionFilteredYaw: Float = 0f
+    @Volatile private var actionPitchVelocity: Float = 0f
+    @Volatile private var actionYawVelocity: Float = 0f
+    @Volatile private var actionPreviousTargetPitch: Float = 0f
+    @Volatile private var actionPreviousTargetYaw: Float = 0f
+    @Volatile private var actionLastSensorTimestampNanos: Long = 0L
+    @Volatile private var actionPredictedPitch: Float = 0f
+    @Volatile private var actionPredictedYaw: Float = 0f
     @Volatile private var actionReferenceSet: Boolean = false
     @Volatile private var lastActionRequestNanos: Long = 0L
     private var recordStartedAt = 0L
@@ -1151,8 +1185,8 @@ class CameraController(context: Context) {
         val base = com.aipro.camera.capture.CropPlanner.centered(active.width(), active.height(), streamAspect, actionCropZoom())
         val maxOffsetX = ((active.width() - base.width) / 2f).coerceAtLeast(0f)
         val maxOffsetY = ((active.height() - base.height) / 2f).coerceAtLeast(0f)
-        val pitchDelta = actionFilteredPitch
-        val yawDelta = actionFilteredYaw
+        val pitchDelta = actionPredictedPitch
+        val yawDelta = actionPredictedYaw
         val offsetX = (-yawDelta / 18f).coerceIn(-1f, 1f) * maxOffsetX
         val offsetY = (pitchDelta / 18f).coerceIn(-1f, 1f) * maxOffsetY
         val left = (active.left + (active.width() - base.width) / 2f + offsetX)

@@ -285,11 +285,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        horizonController.onMotionSample = { _, pitchDegrees, yawDegrees, rollDegrees ->
+        horizonController.onMotionSample = { timestampNanos, pitchDegrees, yawDegrees, rollDegrees ->
             // The action crop tracks full 3-axis pose at sensor cadence; camera requests
             // throttle updates to 60 Hz and clamp the window to the active sensor array.
             if (_ui.value.actionMode && _ui.value.mode == CaptureMode.VIDEO) {
-                controller.setActionMotion(pitchDegrees, yawDegrees)
+                controller.setActionMotion(pitchDegrees, yawDegrees, timestampNanos)
             }
             controller.setHorizonRoll(
                 if (_ui.value.horizonLock && horizonController.isSupported) rollDegrees else 0f,
