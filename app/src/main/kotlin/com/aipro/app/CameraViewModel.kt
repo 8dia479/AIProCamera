@@ -50,6 +50,7 @@ import com.aipro.ai.pipeline.EnhanceQueue
 import com.aipro.ai.pipeline.PhotoEnhancer
 import com.aipro.ai.pipeline.QueueState
 import com.aipro.ai.scene.SceneAnalyzer
+import com.aipro.ai.scene.HorizonModelAnalyzer
 import com.aipro.app.ai.MediaStoreCaptureSource
 import com.aipro.app.ai.MediaStoreEnhancedDestination
 import com.aipro.app.ai.SidecarJobStore
@@ -131,6 +132,9 @@ data class CameraUiState(
     val horizonRollDegrees: Float = 0f,
     val horizonSupported: Boolean = false,
     val horizonStatus: String = "꺼짐",
+    val horizonAiAngleDegrees: Float? = null,
+    val horizonAiConfidence: Float = 0f,
+    val horizonAiAvailable: Boolean = false,
     val thermalLevel: String = "FULL",
     val thermalLabel: String = "정상",
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
@@ -170,6 +174,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val modelManager = ModelManager(app)
     private val governor = PerformanceGovernor(app)
     private val sceneAnalyzer = SceneAnalyzer(modelManager)
+    private val horizonModelAnalyzer = HorizonModelAnalyzer(modelManager)
+    private val horizonAiBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val enhancer = PhotoEnhancer(modelManager, sceneAnalyzer)
     private val captureSource = MediaStoreCaptureSource(app)
     private val enhancedDestination = MediaStoreEnhancedDestination(sink, app)
@@ -267,6 +273,32 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 thermalLevel = governor.level().name,
             )
         }
+        // Optional learned horizon estimate runs on a single background coroutine. A busy
+        // inference drops the newest frame rather than queueing stale frames behind the camera.
+        controller.onHorizonLumaFrame = { bytes, width, height, rowStride, pixelStride, timestamp ->
+            val model = modelManager.modelFor(ModelTask.HORIZON_ESTIMATION)
+            if (model != null && horizonAiBusy.compareAndSet(false, true)) {
+                viewModelScope.launch(Dispatchers.Default) {
+                    try {
+                        val estimate = horizonModelAnalyzer.analyze(
+                            bytes, width, height, rowStride, pixelStride, timestamp,
+                        )
+                        if (estimate != null) {
+                            _ui.update {
+                                it.copy(
+                                    horizonAiAngleDegrees = estimate.angleDegrees.takeIf { estimate.isUsable },
+                                    horizonAiConfidence = estimate.confidence,
+                                    horizonAiAvailable = true,
+                                )
+                            }
+                        }
+                    } finally {
+                        horizonAiBusy.set(false)
+                    }
+                }
+            }
+        }
+
         // Capture the fused sensor stream directly at sensor cadence for video. The UI
         // StateFlow is intentionally not used for this: it can conflate fast samples.
         horizonController.onSample = { timestampNanos, roll ->
@@ -1850,6 +1882,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun consumeMessage() = _ui.update { it.copy(message = null) }
 
     override fun onCleared() {
+        controller.onHorizonLumaFrame = null
+        horizonModelAnalyzer.close()
         // Release the sensor HandlerThread as well as camera/AI resources; otherwise recreating the
         // Activity leaves an orphaned horizon-sensor thread behind.
         runCatching { horizonController.close() }

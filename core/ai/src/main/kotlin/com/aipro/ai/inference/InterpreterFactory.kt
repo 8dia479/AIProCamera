@@ -20,6 +20,7 @@ class LiteRtInterpreter internal constructor(
     val inputShapes: List<List<Int>>,
     val outputShape: List<Int>,
     val inputDataType: String,
+    val outputDataType: String,
     private val inputIsQuantized: Boolean,
     private val outputIsQuantized: Boolean,
 ) : Closeable {
@@ -147,6 +148,7 @@ object InterpreterFactory {
             },
             outputShape = outputTensor.shape().toList(),
             inputDataType = inputTensor.dataType().toString(),
+            outputDataType = outputTensor.dataType().toString(),
             inputIsQuantized = inputTensor.dataType() == org.tensorflow.lite.DataType.UINT8 ||
                 inputTensor.dataType() == org.tensorflow.lite.DataType.INT8,
             outputIsQuantized = outputTensor.dataType() == org.tensorflow.lite.DataType.UINT8 ||

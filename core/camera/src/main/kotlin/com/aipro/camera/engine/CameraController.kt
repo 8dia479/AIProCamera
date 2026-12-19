@@ -111,11 +111,16 @@ class CameraController(context: Context) {
     private val _frameInfo = MutableStateFlow(FrameInfo())
     val frameInfo: StateFlow<FrameInfo> = _frameInfo.asStateFlow()
 
+    /** Optional copied luma frames for app-layer on-device inference; never run AI on the camera callback thread. */
+    @Volatile
+    var onHorizonLumaFrame: ((bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int, timestampNanos: Long) -> Unit)? = null
+
     private val horizonEstimator = VisualHorizonEstimator()
     private val _visualHorizon = MutableStateFlow(VisualHorizonEstimator.Estimate())
     /** Camera-frame visual estimate; confidence-gated and intentionally separate from sensor roll. */
     val visualHorizon: StateFlow<VisualHorizonEstimator.Estimate> = _visualHorizon.asStateFlow()
     @Volatile private var lastVisualHorizonAnalysisNanos = 0L
+    @Volatile private var lastAiHorizonFrameNanos = 0L
 
     private val _previewGeometry = MutableStateFlow<PreviewGeometry?>(null)
     val previewGeometry: StateFlow<PreviewGeometry?> = _previewGeometry.asStateFlow()
@@ -1824,6 +1829,21 @@ class CameraController(context: Context) {
                     timestampNanos = timestamp,
                 )
                 _visualHorizon.value = estimate
+
+                // Copy only at a low rate; inference runs on the app's dedicated worker, not
+                // the Camera2 callback thread. The Image plane becomes invalid after close().
+                if (timestamp > 0L && timestamp - lastAiHorizonFrameNanos >= 200_000_000L) {
+                    val callback = onHorizonLumaFrame
+                    if (callback != null) {
+                        lastAiHorizonFrameNanos = timestamp
+                        val copyBuffer = plane.buffer.duplicate().apply { rewind() }
+                        val bytes = ByteArray(copyBuffer.remaining())
+                        copyBuffer.get(bytes)
+                        runCatching {
+                            callback(bytes, image.width, image.height, plane.rowStride, plane.pixelStride, timestamp)
+                        }.onFailure { AiproLog.w(TAG, "AI horizon frame dispatch failed", it) }
+                    }
+                }
             }
         }
         image.close()
