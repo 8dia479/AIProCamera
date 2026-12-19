@@ -142,6 +142,7 @@ data class CameraUiState(
     val videoFlatLogSupported: Boolean = false,
     val videoFlatLogEnabled: Boolean = false,
     val photoResolution: SizeInfo? = null,
+    val stillFormat: StillFormat = StillFormat.JPEG,
     val showRatioSheet: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val flashAvailable: Boolean = false,
@@ -241,6 +242,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             videoFlatLogSupported = controller.isVideoFlatLogSupported(),
                             videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
                             photoResolution = controller.selectedPhotoResolution(),
+                            stillFormat = controller.selectedStillFormat(),
                         )
                     }
                     ensureGeometry()
@@ -735,6 +737,32 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
                 videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
                 message = if (enabled) "Flat 톤 켜짐 · Samsung Log 네이티브 녹화가 아닌 커스텀 톤맵" else "Flat 톤 꺼짐",
+            )
+        }
+    }
+
+    fun setStillFormat(format: StillFormat) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (format == StillFormat.HEIF && _ui.value.capabilities?.heifSupported != true) {
+            _ui.update { it.copy(message = "이 카메라가 HEIC 출력 스트림을 지원하지 않아.") }
+            return
+        }
+        if (!controller.setStillFormat(format)) {
+            _ui.update { it.copy(message = "선택한 사진 포맷을 이 카메라에서 사용할 수 없어.") }
+            return
+        }
+        _ui.update {
+            it.copy(
+                stillFormat = controller.selectedStillFormat(),
+                photoResolution = controller.selectedPhotoResolution(),
+                captureRaw = if (format == StillFormat.HEIF) false else it.captureRaw,
+                nightMode = if (format == StillFormat.HEIF) false else it.nightMode,
+                hdrEnabled = if (format == StillFormat.HEIF) false else it.hdrEnabled,
+                message = if (format == StillFormat.HEIF) {
+                    "HEIF(HEIC) 촬영 · HEIC 원본 바이트 저장 · RAW/야간/HDR 병합은 비활성화"
+                } else {
+                    "JPEG 촬영으로 전환"
+                },
             )
         }
     }
@@ -1418,15 +1446,31 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleNightMode() {
+        if (_ui.value.stillFormat == StillFormat.HEIF) {
+            _ui.update { it.copy(message = "HEIF 단일 프레임 촬영은 현재 야간 멀티프레임 병합을 지원하지 않아. JPEG로 바꿔줘.") }
+            return
+        }
         _ui.update { it.copy(nightMode = !it.nightMode) }
         refreshLiveTone()
     }
 
-    fun toggleHdr() = _ui.update { it.copy(hdrEnabled = !it.hdrEnabled) }
+    fun toggleHdr() {
+        if (_ui.value.stillFormat == StillFormat.HEIF) {
+            _ui.update { it.copy(message = "HEIF 단일 프레임 촬영은 현재 HDR 다중 프레임 병합을 지원하지 않아. JPEG로 바꿔줘.") }
+            return
+        }
+        _ui.update { it.copy(hdrEnabled = !it.hdrEnabled) }
+    }
 
     fun toggleProPanel() = _ui.update { it.copy(showProPanel = !it.showProPanel) }
 
-    fun toggleRaw() = _ui.update { it.copy(captureRaw = !it.captureRaw && (it.capabilities?.manual?.raw == true)) }
+    fun toggleRaw() {
+        if (_ui.value.stillFormat == StillFormat.HEIF) {
+            _ui.update { it.copy(message = "HEIF와 RAW 동시 저장은 아직 지원하지 않아. JPEG로 바꿔줘.") }
+            return
+        }
+        _ui.update { it.copy(captureRaw = !it.captureRaw && (it.capabilities?.manual?.raw == true)) }
+    }
 
     fun updateManual(transform: (ManualSettings) -> ManualSettings) {
         val updated = transform(_ui.value.manual)
@@ -1464,7 +1508,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val request = StillCaptureRequest(
                 purpose = state.purpose,
                 nightMode = state.nightMode,
-                format = StillFormat.JPEG,
+                format = state.stillFormat,
                 includeRaw = state.captureRaw,
             )
             controller.captureStill(sink, request)
@@ -1601,7 +1645,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             originalUri = outcome.primaryUri,
             originalPath = outcome.primaryPath,
             rawUri = outcome.rawUri,
-            mimeType = "image/jpeg",
+            mimeType = if (outcome.format == StillFormat.HEIF.name) "image/heic" else "image/jpeg",
             width = outcome.width,
             height = outcome.height,
             iso = outcome.iso,
