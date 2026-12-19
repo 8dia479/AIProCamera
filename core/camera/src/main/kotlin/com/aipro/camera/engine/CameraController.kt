@@ -549,7 +549,7 @@ class CameraController(context: Context) {
     fun selectedStillFormat(): StillFormat = selectedStillFormat
 
     fun setStillFormat(format: StillFormat): Boolean {
-        if (format == StillFormat.JPEG_R) return false
+        if (mode != CaptureMode.PHOTO || format == StillFormat.JPEG_R) return false
         val caps = cameraId?.let { capabilities(it) } ?: return false
         if (format == StillFormat.HEIF && caps.heifSizes.isEmpty()) return false
         if (selectedStillFormat == format) return true
@@ -1005,7 +1005,17 @@ class CameraController(context: Context) {
     private suspend fun awaitReadySession(timeoutMs: Long = 8_000L): CameraCaptureSession? =
         withTimeoutOrNull(timeoutMs) {
             while (!closing.get()) {
-                session?.let { return@withTimeoutOrNull it }
+                val expectedFormat = imageFormatForStillFormat()
+                val reader = jpegReader
+                val activeSession = session
+                if (
+                    activeSession != null &&
+                    reader != null &&
+                    stillReaderImageFormat == expectedFormat &&
+                    sessionSurfaces.contains(reader.surface)
+                ) {
+                    return@withTimeoutOrNull activeSession
+                }
                 delay(25)
             }
             null
