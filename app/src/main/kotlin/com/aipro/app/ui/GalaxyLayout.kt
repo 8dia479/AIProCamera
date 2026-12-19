@@ -439,6 +439,29 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                 color = Color(0xFF9E9E9E),
                 modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
             )
+            if (state.mode == CaptureMode.PHOTO) {
+                Text("사진 해상도", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                vm.photoResolutionOptions().forEach { size ->
+                    val selected = state.photoResolution == size
+                    val megapixels = size.width.toLong() * size.height / 1_000_000.0
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { vm.setPhotoResolution(size) }
+                            .padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            String.format("%.1f MP · %d×%d", megapixels, size.width, size.height),
+                            color = if (selected) GalaxyYellow else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (selected) Text("선택됨", color = GalaxyYellow, fontSize = 10.sp)
+                    }
+                }
+            }
             if (state.mode == CaptureMode.VIDEO) {
                 Text("동영상 해상도", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
