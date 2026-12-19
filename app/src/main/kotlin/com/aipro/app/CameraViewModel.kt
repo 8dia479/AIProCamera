@@ -788,14 +788,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { sink.delete(target.uri) }
                     throw error
                 }
-                val updated = withContext(Dispatchers.Main) {
-                    queryAppGallery().also { items ->
-                        _ui.update {
-                            it.copy(
-                                galleryItems = items,
-                                message = "로컬 AI 지우개 완료 · 원본 보존 · ${output!!.width}×${output!!.height}",
-                            )
-                        }
+                val updatedGallery = queryAppGallery()
+                withContext(Dispatchers.Main) {
+                    _ui.update {
+                        it.copy(
+                            galleryItems = updatedGallery,
+                            message = "로컬 AI 지우개 완료 · 원본 보존 · ${output!!.width}×${output!!.height}",
+                        )
                     }
                 }
             } catch (error: Throwable) {
