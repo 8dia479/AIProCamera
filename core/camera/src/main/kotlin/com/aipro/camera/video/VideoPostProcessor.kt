@@ -28,7 +28,7 @@ import kotlin.coroutines.coroutineContext
  */
 class VideoPostProcessor(
     private val context: Context,
-    private val frameInterpolator: ((previous: Bitmap, next: Bitmap, fraction: Float) -> Bitmap?)? = null,
+    private val frameInterpolator: ((previous: Bitmap, next: Bitmap, fractions: List<Float>) -> List<Bitmap>?)? = null,
 ) {
 
     data class Output(
