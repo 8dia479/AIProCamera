@@ -18,7 +18,7 @@ import kotlin.math.hypot
 /**
  * Gyroscope + accelerometer horizon estimator.
  *
- * Sensor events are processed on a private thread at GAME cadence. The filter runs for every sample,
+ * Sensor events are processed on a private thread at the fastest cadence the HAL exposes. The filter runs for every sample,
  * while the renderer receives a bounded ~60 Hz flow so a high-rate gyro cannot flood TextureView
  * property updates or starve camera callbacks. The thread is created only while the lock is active
  * and is stopped when the ViewModel is cleared.
@@ -81,10 +81,10 @@ class HorizonLockController(context: Context) : SensorEventListener {
         synchronized(filterLock) { filter.reset() }
         lastPublishedTimestampNanos = 0L
 
-        // Request ~200 Hz from the fused 3-D sensor; if the HAL rejects it, fall back
+        // Request the fastest sensor cadence with zero batching latency; if the HAL rejects it, fall back
         // to the previous gyro + accelerometer estimator.
         val vectorOk = gameRotationVector?.let { sensor ->
-            runCatching { manager.registerListener(this, sensor, 5_000, handler) }.getOrDefault(false)
+            runCatching { manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_FASTEST, 0, handler) }.getOrDefault(false)
         } ?: false
         val registrationOk = if (vectorOk) {
             true
@@ -92,12 +92,12 @@ class HorizonLockController(context: Context) : SensorEventListener {
             manager.unregisterListener(this)
             val gyroOk = gyroscope?.let { sensor ->
                 runCatching {
-                    manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, handler)
+                    manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_FASTEST, 0, handler)
                 }.getOrDefault(false)
             } ?: false
             val accelOk = accelerometer?.let { sensor ->
                 runCatching {
-                    manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, handler)
+                    manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_FASTEST, 0, handler)
                 }.getOrDefault(false)
             } ?: false
             gyroOk && accelOk
