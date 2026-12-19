@@ -109,6 +109,9 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+            val superResolutionReady = state.installedModels.any {
+                it.task == ModelTask.SUPER_RESOLUTION.name && it.verified
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = state.aiAutoEnhance,
@@ -117,10 +120,20 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                 )
                 FilterChip(
                     selected = state.aiMaxUpscale > 1,
+                    enabled = superResolutionReady,
                     onClick = { vm.setMaxUpscale(if (state.aiMaxUpscale > 1) 1 else 2) },
-                    label = { Text(if (state.aiMaxUpscale > 1) "업스케일 2x" else "업스케일 끔", fontSize = 11.sp) },
+                    label = { Text(if (state.aiMaxUpscale > 1) "AI 업스케일 2×" else "AI 업스케일 끔", fontSize = 11.sp) },
                 )
             }
+            Text(
+                if (superResolutionReady) {
+                    "설치된 로컬 초해상도 모델이 실제로 추가 픽셀 디테일을 생성해. 2×는 가로·세로 배율이며 픽셀 수는 최대 4배야."
+                } else {
+                    "AI 업스케일을 사용하려면 검증된 SUPER_RESOLUTION 모델(.tflite)을 설치해야 해. 모델이 없으면 보간 확대를 AI로 표시하지 않아."
+                },
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
             Text("설치된 모델 (${state.installedModels.size})", style = MaterialTheme.typography.labelLarge)
