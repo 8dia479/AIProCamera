@@ -161,6 +161,13 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                     fontSize = 9.sp,
                 )
             }
+            if (pendingTask == ModelTask.FRAME_INTERPOLATION) {
+                Text(
+                    "AI 슬로모션 모델 규격: 두 입력은 연속 RGB 프레임 [1,H,W,3]과 [1,H,W,3], 출력은 시간상 중간 RGB 프레임 [1,H,W,3]이어야 합니다. " +
+                        "현재는 midpoint 모델을 재귀적으로 조합해 0.5/0.25/0.1/0.05배 프레임을 생성합니다.",
+                    fontSize = 9.sp,
+                )
+            }
             Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-tflite", "*/*")) }) {
                 Text("${pendingTask.label} 모델 설치 (.tflite)")
             }
