@@ -99,6 +99,8 @@ data class EnhancementPlan(
 
 /** Result of a pipeline run; [steps] records exactly what happened for the metadata sidecar. */
 data class EnhancementResult(
+    /** The processed output bitmap. Caller owns it and must recycle it after saving. */
+    val bitmap: android.graphics.Bitmap,
     val width: Int,
     val height: Int,
     val steps: List<String>,
