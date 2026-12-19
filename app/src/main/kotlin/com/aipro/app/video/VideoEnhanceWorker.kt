@@ -9,6 +9,7 @@ import com.aipro.ai.backend.BackendProbe
 import com.aipro.ai.model.ModelManager
 import com.aipro.ai.pipeline.FrameInterpolationRunner
 import com.aipro.ai.pipeline.VideoSuperResolutionRunner
+import com.aipro.ai.pipeline.VideoDeblurRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.aipro.camera.video.VideoJobStatus
@@ -42,7 +43,7 @@ class VideoEnhanceWorker(
         }
 
         val sink = MediaStoreSink(applicationContext)
-        val aiRunners = if (job.slowMotionSpeed < 0.999f || job.aiUpscale2x) {
+        val aiRunners = if (job.slowMotionSpeed < 0.999f || job.aiUpscale2x || job.aiDeblur) {
             withContext(Dispatchers.Default) {
                 val models = ModelManager(applicationContext)
                 val backend = BackendProbe.probe(applicationContext).selected
@@ -60,7 +61,14 @@ class VideoEnhanceWorker(
                         threads = governor.recommendedThreads(),
                     ).takeIf { it.isReady() }
                 } else null
-                interpolation to upscaler
+                val deblurrer = if (job.aiDeblur) {
+                    VideoDeblurRunner(
+                        models = models,
+                        backend = backend,
+                        threads = governor.recommendedThreads(),
+                    ).takeIf { it.isReady() }
+                } else null
+                Triple(interpolation, upscaler, deblurrer)
             }
         } else null
         val frameInterpolator: ((android.graphics.Bitmap, android.graphics.Bitmap, List<Float>) -> List<android.graphics.Bitmap>?)? =
@@ -69,10 +77,13 @@ class VideoEnhanceWorker(
             } }
         val frameUpscaler: ((android.graphics.Bitmap) -> android.graphics.Bitmap?)? =
             aiRunners?.second?.let { runner -> { source -> runner.upscale(source) } }
+        val frameDeblurrer: ((android.graphics.Bitmap) -> android.graphics.Bitmap?)? =
+            aiRunners?.third?.let { runner -> { source -> runner.restore(source) } }
         val processor = VideoPostProcessor(
             context = applicationContext,
             frameInterpolator = frameInterpolator,
             frameUpscaler = frameUpscaler,
+            frameDeblurrer = frameDeblurrer,
         )
         setProgress(workDataOf(KEY_PROGRESS to job.progress))
 
