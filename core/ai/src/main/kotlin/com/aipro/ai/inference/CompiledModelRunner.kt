@@ -57,6 +57,7 @@ internal object CompiledModelRunner {
         maskBitmap: Bitmap? = null,
         secondFrameBitmap: Bitmap? = null,
         timeFraction: Float? = null,
+        maxOutputScale: Int? = null,
     ): Result? {
         require(file.isFile) { "모델 파일이 없습니다" }
         require(manifest.inputShape.size >= 4 && manifest.outputShape.size >= 4) {
@@ -199,7 +200,22 @@ internal object CompiledModelRunner {
 
             compiled.run(inputs, outputs)
 
-            val outputPixels = IntArray(outputWidth * outputHeight)
+            val isSuperResolution = manifest.modelTask == ModelTask.SUPER_RESOLUTION &&
+                (outputWidth > inputWidth || outputHeight > inputHeight)
+            val modelScaleX = outputWidth.toFloat() / inputWidth.toFloat()
+            val modelScaleY = outputHeight.toFloat() / inputHeight.toFloat()
+            val scaleCap = maxOutputScale?.coerceAtLeast(1)?.toFloat()
+            val targetWidth = if (isSuperResolution) {
+                (bitmap.width * (if (scaleCap == null) modelScaleX else minOf(modelScaleX, scaleCap)))
+                    .toInt().coerceAtLeast(1)
+            } else outputWidth
+            val targetHeight = if (isSuperResolution) {
+                (bitmap.height * (if (scaleCap == null) modelScaleY else minOf(modelScaleY, scaleCap)))
+                    .toInt().coerceAtLeast(1)
+            } else outputHeight
+            // Do not allocate a full 4x ARGB bitmap when the user selected 2x. Sample the model
+            // output tensor directly into the requested output raster.
+            val outputPixels = IntArray(targetWidth * targetHeight)
             val outputType = manifest.dataType.uppercase()
             fun outputBase(pixelIndex: Int, channel: Int): Int =
                 if (outputSpec.channelFirst) {
@@ -207,21 +223,32 @@ internal object CompiledModelRunner {
                 } else {
                     pixelIndex * outputChannels + channel
                 }
+            fun sourcePixelIndex(targetIndex: Int): Int {
+                val targetX = targetIndex % targetWidth
+                val targetY = targetIndex / targetWidth
+                val sourceX = ((targetX + 0.5f) * outputWidth / targetWidth)
+                    .toInt().coerceIn(0, outputWidth - 1)
+                val sourceY = ((targetY + 0.5f) * outputHeight / targetHeight)
+                    .toInt().coerceIn(0, outputHeight - 1)
+                return sourceY * outputWidth + sourceX
+            }
             if (outputType.contains("FLOAT")) {
                 val values = outputs[0].readFloat()
                 for (index in outputPixels.indices) {
-                    val red = outputBase(index, 0)
-                    val green = outputBase(index, 1)
-                    val blue = outputBase(index, 2)
+                    val sourceIndex = sourcePixelIndex(index)
+                    val red = outputBase(sourceIndex, 0)
+                    val green = outputBase(sourceIndex, 1)
+                    val blue = outputBase(sourceIndex, 2)
                     if (blue >= values.size) break
                     outputPixels[index] = argb(toByte(values[red]), toByte(values[green]), toByte(values[blue]))
                 }
             } else {
                 val values = outputs[0].readInt8()
                 for (index in outputPixels.indices) {
-                    val red = outputBase(index, 0)
-                    val green = outputBase(index, 1)
-                    val blue = outputBase(index, 2)
+                    val sourceIndex = sourcePixelIndex(index)
+                    val red = outputBase(sourceIndex, 0)
+                    val green = outputBase(sourceIndex, 1)
+                    val blue = outputBase(sourceIndex, 2)
                     if (blue >= values.size) break
                     outputPixels[index] = argb(
                         values[red].toInt() and 0xFF,
@@ -231,32 +258,23 @@ internal object CompiledModelRunner {
                 }
             }
 
-            val produced = Bitmap.createBitmap(outputPixels, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+            val produced = Bitmap.createBitmap(outputPixels, targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
             val output = if ((manifest.modelTask == ModelTask.FRAME_INTERPOLATION || manifest.modelTask == ModelTask.OBJECT_REMOVAL) && preserveSpatialAspect) {
-                val left = (preparedFirst.contentLeft * outputWidth.toFloat() / inputWidth.toFloat())
-                    .toInt().coerceIn(0, outputWidth - 1)
-                val top = (preparedFirst.contentTop * outputHeight.toFloat() / inputHeight.toFloat())
-                    .toInt().coerceIn(0, outputHeight - 1)
-                val cropWidth = (preparedFirst.contentWidth * outputWidth.toFloat() / inputWidth.toFloat())
-                    .toInt().coerceIn(1, outputWidth - left)
-                val cropHeight = (preparedFirst.contentHeight * outputHeight.toFloat() / inputHeight.toFloat())
-                    .toInt().coerceIn(1, outputHeight - top)
+                val left = (preparedFirst.contentLeft * targetWidth.toFloat() / inputWidth.toFloat())
+                    .toInt().coerceIn(0, targetWidth - 1)
+                val top = (preparedFirst.contentTop * targetHeight.toFloat() / inputHeight.toFloat())
+                    .toInt().coerceIn(0, targetHeight - 1)
+                val cropWidth = (preparedFirst.contentWidth * targetWidth.toFloat() / inputWidth.toFloat())
+                    .toInt().coerceIn(1, targetWidth - left)
+                val cropHeight = (preparedFirst.contentHeight * targetHeight.toFloat() / inputHeight.toFloat())
+                    .toInt().coerceIn(1, targetHeight - top)
                 val content = Bitmap.createBitmap(produced, left, top, cropWidth, cropHeight)
                 if (content !== produced) produced.recycle()
                 if (content.width == bitmap.width && content.height == bitmap.height) content
                 else Bitmap.createScaledBitmap(content, bitmap.width, bitmap.height, true).also { content.recycle() }
-            } else if (manifest.modelTask == ModelTask.SUPER_RESOLUTION &&
-                (outputWidth > inputWidth || outputHeight > inputHeight)
-            ) {
-                // Preserve the model's spatial scale. Map the fixed model-tensor scale back to
-                // the source image's aspect ratio instead of shrinking SR output to input size.
-                val scaleX = outputWidth.toFloat() / inputWidth.toFloat()
-                val scaleY = outputHeight.toFloat() / inputHeight.toFloat()
-                val targetWidth = (bitmap.width * scaleX).toInt().coerceAtLeast(1)
-                val targetHeight = (bitmap.height * scaleY).toInt().coerceAtLeast(1)
-                if (produced.width == targetWidth && produced.height == targetHeight) produced
-                else Bitmap.createScaledBitmap(produced, targetWidth, targetHeight, true).also { produced.recycle() }
-            } else if (outputWidth == bitmap.width && outputHeight == bitmap.height) {
+            } else if (isSuperResolution) {
+                produced
+            } else if (targetWidth == bitmap.width && targetHeight == bitmap.height) {
                 produced
             } else {
                 Bitmap.createScaledBitmap(produced, bitmap.width, bitmap.height, true).also { produced.recycle() }
