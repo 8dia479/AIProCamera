@@ -24,8 +24,28 @@ class FrameInterpolationRunner(
     private val threads: Int = 4,
 ) {
 
+    private fun isTimeStepModel(): Boolean {
+        val manifest = models.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return false
+        val shapes = manifest.inputShapes
+        if (shapes.size != 3 || manifest.outputShape.size != 4) return false
+        val first = shapes[0]
+        val second = shapes[1]
+        val time = shapes[2]
+        val output = manifest.outputShape
+        return first.size == 4 && second.size == 4 &&
+            first[0] == 1 && second[0] == 1 &&
+            first[1] == 3 && second[1] == 3 &&
+            first[2] > 0 && first[3] > 0 &&
+            second[2] == first[2] && second[3] == first[3] &&
+            time.fold(1L) { acc, dim -> acc * dim } == 1L &&
+            output.size == 4 && output[0] == 1 &&
+            output[1] == 3 && output[2] > 0 && output[3] > 0 &&
+            manifest.dataType.uppercase().contains("FLOAT")
+    }
+
     fun isReady(): Boolean {
         val manifest = models.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return false
+        if (isTimeStepModel()) return true
         if (manifest.inputShapes.size != 2 || manifest.outputShape.size < 4) return false
         val first = manifest.inputShapes[0]
         val second = manifest.inputShapes[1]
@@ -46,6 +66,12 @@ class FrameInterpolationRunner(
     fun interpolateBatch(previous: Bitmap, next: Bitmap, fractions: List<Float>): List<Bitmap>? {
         if (!isReady()) return null
         if (fractions.isEmpty()) return emptyList()
+        if (isTimeStepModel()) {
+            return fractions.map { fraction ->
+                inferAtTime(previous, next, fraction)
+                    ?: return null
+            }
+        }
         val output = arrayOfNulls<Bitmap>(fractions.size)
         val pending = fractions.indices
             .filter { fractions[it] > 0.0001f && fractions[it] < 0.9999f }
@@ -106,6 +132,23 @@ class FrameInterpolationRunner(
         } finally {
             midpoint.recycle()
         }
+    }
+
+    private fun inferAtTime(previous: Bitmap, next: Bitmap, fraction: Float): Bitmap? {
+        val manifest = models.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return null
+        val file = models.fileFor(manifest)
+        if (!file.isFile) return null
+        return CompiledModelRunner.run(
+            context = models.applicationContext(),
+            file = file,
+            manifest = manifest,
+            bitmap = previous,
+            preferNpu = backend == AccelerationBackend.NPU_QNN,
+            preferGpu = backend != AccelerationBackend.CPU_XNNPACK,
+            threads = threads,
+            secondFrameBitmap = next,
+            timeFraction = fraction.coerceIn(0f, 1f),
+        )?.bitmap.also { if (it == null) AiproLog.w("FrameInterpolator", "RIFE time-step inference failed at t=$fraction") }
     }
 
     private fun inferMidpoint(previous: Bitmap, next: Bitmap): Bitmap? {
