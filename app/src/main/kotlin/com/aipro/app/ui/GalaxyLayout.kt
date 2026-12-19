@@ -386,7 +386,7 @@ private fun ShutterRow(state: CameraUiState, vm: CameraViewModel, compact: Boole
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        GalleryThumb(state.lastPhotoUri)
+        GalleryThumb(state.lastPhotoUri, onClick = vm::openGallery)
         ShutterButton(
             recording = recording,
             videoMode = state.mode == CaptureMode.VIDEO,
@@ -400,7 +400,7 @@ private fun ShutterRow(state: CameraUiState, vm: CameraViewModel, compact: Boole
 
 /** Last-shot thumbnail; decoded off the main thread, no image-loading dependency needed. */
 @Composable
-private fun GalleryThumb(uri: String?) {
+private fun GalleryThumb(uri: String?, onClick: () -> Unit) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, uri) {
         value = withContext(Dispatchers.IO) {
@@ -416,6 +416,7 @@ private fun GalleryThumb(uri: String?) {
     Box(
         modifier = Modifier
             .size(44.dp)
+            .clickable(onClick = onClick)
             .background(Color(0x22FFFFFF), RoundedCornerShape(10.dp))
             .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
