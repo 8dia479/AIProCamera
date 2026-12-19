@@ -242,6 +242,7 @@ class EnhanceQueue(
                             nightEnabled = record.nightMode,
                             threads = governor.recommendedThreads(),
                             backend = accelerationBackend,
+                            requestedUpscaleFactor = if (level == PerformanceGovernor.Level.REDUCED) 1 else upscaleFactor,
                             onProgress = { fraction ->
                                 _state.update {
                                     it.copy(
