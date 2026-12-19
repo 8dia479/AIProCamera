@@ -1,6 +1,7 @@
 package com.aipro.camera.stabilizer
 
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
