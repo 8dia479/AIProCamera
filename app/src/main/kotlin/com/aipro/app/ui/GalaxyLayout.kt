@@ -570,6 +570,7 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                 vm.photoResolutionOptions().forEach { size ->
                     val selected = state.photoResolution == size
+                    val maximum = size in state.capabilities?.maximumResolutionJpegSizes.orEmpty()
                     val megapixels = size.width.toLong() * size.height / 1_000_000.0
                     Row(
                         modifier = Modifier.fillMaxWidth()
@@ -578,7 +579,8 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            String.format("%.1f MP · %d×%d", megapixels, size.width, size.height),
+                            (if (maximum) "최대 해상도 · " else "") +
+                                String.format("%.1f MP · %d×%d", megapixels, size.width, size.height),
                             color = if (selected) GalaxyYellow else Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -586,6 +588,15 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                         Spacer(modifier = Modifier.weight(1f))
                         if (selected) Text("선택됨", color = GalaxyYellow, fontSize = 10.sp)
                     }
+                }
+                if (state.capabilities?.maximumResolutionJpegSizes?.isNotEmpty() == true) {
+                    Text(
+                        "최대 해상도는 별도 센서 모드로 촬영해. 촬영 중 프리뷰가 잠시 멈추고 JPEG만 저장돼. " +
+                            "RAW·야간/HDR 다중 프레임·AI 자동 보정·수평 픽셀 보정은 이 모드에서 제한돼.",
+                        color = Color(0xFFAAAAAA),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                    )
                 }
             }
             if (state.mode == CaptureMode.VIDEO) {
