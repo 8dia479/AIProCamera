@@ -1,6 +1,7 @@
 package com.aipro.camera.video
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -18,6 +19,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 /**
  * Encodes one segment of a source video through the GL tone chain:
@@ -423,6 +425,93 @@ internal class VideoSegmentEncoder(
         return textures[0]
     }
 
+
+    /** Read the just-rendered neutral source frame from the encoder EGL surface (GL is bottom-up). */
+    private fun readSourceFrame(
+        shader: ToneShaderProgram,
+        textureId: Int,
+        texMatrix: FloatArray,
+        width: Int,
+        height: Int,
+        aspect: Float,
+        texelWidth: Float,
+        texelHeight: Float,
+    ): Bitmap {
+        shader.draw(
+            textureId = textureId,
+            texMatrix = texMatrix,
+            tone = VideoTone(
+                stretchLow = 0,
+                stretchHigh = 255,
+                contrast = 1f,
+                saturation = 1f,
+                sharpen = 0f,
+                brightness = 0f,
+                temperature = 0f,
+                tint = 0f,
+                shadows = 0f,
+                highlights = 0f,
+                gamma = 1f,
+            ),
+            rollRadians = 0f,
+            zoom = 1f,
+            texelWidth = texelWidth,
+            texelHeight = texelHeight,
+            aspect = aspect,
+        )
+        val bytes = ByteBuffer.allocateDirect(width * height * 4)
+            .order(java.nio.ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bytes)
+        bytes.position(0)
+        val pixels = IntArray(width * height)
+        for (glY in 0 until height) {
+            val bitmapY = height - 1 - glY
+            for (x in 0 until width) {
+                val red = bytes.get().toInt() and 0xFF
+                val green = bytes.get().toInt() and 0xFF
+                val blue = bytes.get().toInt() and 0xFF
+                val alpha = bytes.get().toInt() and 0xFF
+                pixels[bitmapY * width + x] =
+                    (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Draw one AI-created or original frame at its retimed PTS; the output raster never changes size. */
+    private fun drawSlowMotionOutputFrame(
+        bitmap: Bitmap,
+        sourceTimeUs: Long,
+        startUs: Long,
+        speed: Float,
+        shader: ToneShaderProgram,
+        egl: EglCore,
+        eglSurface: android.opengl.EGLSurface,
+        filter: HorizonFilter,
+        frameAspect: Float,
+        texelX: Float,
+        texelY: Float,
+    ) {
+        val rollRadians = Math.toRadians(rollAt(sourceTimeUs).toDouble()).toFloat()
+        val fillZoom = filter.fillZoom(rollRadians, frameAspect)
+        GLES20.glViewport(0, 0, bitmap.width, bitmap.height)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        check(
+            shader.drawBitmap(
+                bitmap = bitmap,
+                tone = tone,
+                rollRadians = rollRadians,
+                zoom = fillZoom,
+                texelWidth = texelX,
+                texelHeight = texelY,
+                aspect = frameAspect,
+            ),
+        ) { "AI 보간 프레임을 GL 인코더에 업로드하지 못했습니다" }
+        val outputTimeUs = ((sourceTimeUs - startUs).coerceAtLeast(0L) / speed).toLong()
+        egl.setPresentationTime(eglSurface, outputTimeUs * 1_000L)
+        check(egl.swapBuffers(eglSurface)) { "슬로모션 프레임 인코딩 실패" }
+    }
 
     /** Shortest-path interpolation between sensor samples; falls back to the legacy fixed roll. */
     private fun rollAt(timeUs: Long): Float {
