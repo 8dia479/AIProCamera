@@ -101,7 +101,7 @@ object CapabilityProbe {
                     val name = key.name
                     val lower = name.lowercase()
                     if ((lower.contains("samsung") || lower.startsWith("com.samsung")) && lower.contains("log")) {
-                        "$name:${key.type.simpleName}"
+                        name
                     } else null
                 }
                 .distinct()
