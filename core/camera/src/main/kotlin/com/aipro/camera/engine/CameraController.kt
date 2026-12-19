@@ -143,6 +143,8 @@ class CameraController(context: Context) {
             actionReferenceSet = false
             actionPitchDegrees = 0f
             actionYawDegrees = 0f
+            actionFilteredPitch = 0f
+            actionFilteredYaw = 0f
         }
         handler.post {
             if (device != null) recreateSession()
@@ -166,6 +168,11 @@ class CameraController(context: Context) {
         }
         actionPitchDegrees = pitchDegrees
         actionYawDegrees = yawDegrees
+        val targetPitch = normalizeMotionDelta(pitchDegrees - actionReferencePitch)
+        val targetYaw = normalizeMotionDelta(yawDegrees - actionReferenceYaw)
+        // Smooth sensor noise without adding a full-frame delay; camera requests still update at 60 Hz.
+        actionFilteredPitch += normalizeMotionDelta(targetPitch - actionFilteredPitch) * 0.32f
+        actionFilteredYaw += normalizeMotionDelta(targetYaw - actionFilteredYaw) * 0.32f
         val now = System.nanoTime()
         if (now - lastActionRequestNanos < 16_666_667L) return
         lastActionRequestNanos = now
@@ -247,6 +254,8 @@ class CameraController(context: Context) {
     @Volatile private var actionYawDegrees: Float = 0f
     @Volatile private var actionReferencePitch: Float = 0f
     @Volatile private var actionReferenceYaw: Float = 0f
+    @Volatile private var actionFilteredPitch: Float = 0f
+    @Volatile private var actionFilteredYaw: Float = 0f
     @Volatile private var actionReferenceSet: Boolean = false
     @Volatile private var lastActionRequestNanos: Long = 0L
     private var recordStartedAt = 0L
@@ -956,8 +965,8 @@ class CameraController(context: Context) {
         val base = com.aipro.camera.capture.CropPlanner.centered(active.width(), active.height(), streamAspect, actionCropZoom())
         val maxOffsetX = ((active.width() - base.width) / 2f).coerceAtLeast(0f)
         val maxOffsetY = ((active.height() - base.height) / 2f).coerceAtLeast(0f)
-        val pitchDelta = normalizeMotionDelta(actionPitchDegrees - actionReferencePitch)
-        val yawDelta = normalizeMotionDelta(actionYawDegrees - actionReferenceYaw)
+        val pitchDelta = actionFilteredPitch
+        val yawDelta = actionFilteredYaw
         val offsetX = (-yawDelta / 18f).coerceIn(-1f, 1f) * maxOffsetX
         val offsetY = (pitchDelta / 18f).coerceIn(-1f, 1f) * maxOffsetY
         val left = (active.left + (active.width() - base.width) / 2f + offsetX)
