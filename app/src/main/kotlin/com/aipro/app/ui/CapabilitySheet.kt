@@ -70,6 +70,10 @@ fun CapabilitySheet(
             RowInfo("동영상 최대", caps.videoSizes.firstOrNull()?.toString() ?: "-")
             RowInfo("OIS", if (caps.opticalStabilizationSupported) "지원" else "미지원")
             RowInfo("EIS 모드", caps.videoStabilizationModes.joinToString().ifEmpty { "-" })
+            RowInfo(
+                "Samsung Log API",
+                caps.samsungLogRequestKeys.joinToString().ifEmpty { "외부 앱용 제어 키 미노출" },
+            )
             RowInfo("플래시", if (caps.flashAvailable) "있음" else "없음")
             RowInfo("논리 멀티카메라", if (caps.logicalMultiCamera) caps.physicalCameraIds.joinToString() else "아니오")
             RowInfo("광각 왜곡 보정", if (caps.lensDistortionCorrectionSupported) "지원" else "미지원")
