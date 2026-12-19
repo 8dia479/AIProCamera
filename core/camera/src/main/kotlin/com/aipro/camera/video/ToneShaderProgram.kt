@@ -5,6 +5,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import com.aipro.common.AiproLog
+import java.io.File
 import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,6 +41,8 @@ data class VideoTone(
     val gainRed: Float = 1.0f,
     val gainGreen: Float = 1.0f,
     val gainBlue: Float = 1.0f,
+    /** App-private .cube file path; null means no LUT. */
+    val lutFilePath: String? = null,
 )
 
 /**
@@ -77,6 +80,15 @@ class ToneShaderProgram {
     private var externalTextureLocation = 0
     private var bitmapTextureLocation = 0
     private var useBitmapLocation = 0
+    private var cubeLutSamplerLocation = 0
+    private var cubeLutEnabledLocation = 0
+    private var cubeLutSizeLocation = 0
+    private var cubeLutDomainMinLocation = 0
+    private var cubeLutDomainMaxLocation = 0
+    private var cubeLutTextureId = 0
+    private var cubeLutSize = 0
+    private var cubeLutDomainMin = floatArrayOf(0f, 0f, 0f)
+    private var cubeLutDomainMax = floatArrayOf(1f, 1f, 1f)
     private var aPosition = 0
     private var aTexCoord = 0
 
@@ -133,7 +145,82 @@ class ToneShaderProgram {
         externalTextureLocation = GLES20.glGetUniformLocation(program, "uTexture")
         bitmapTextureLocation = GLES20.glGetUniformLocation(program, "uBitmapTexture")
         useBitmapLocation = GLES20.glGetUniformLocation(program, "uUseBitmap")
+        cubeLutSamplerLocation = GLES20.glGetUniformLocation(program, "uCubeLut")
+        cubeLutEnabledLocation = GLES20.glGetUniformLocation(program, "uUseCubeLut")
+        cubeLutSizeLocation = GLES20.glGetUniformLocation(program, "uCubeLutSize")
+        cubeLutDomainMinLocation = GLES20.glGetUniformLocation(program, "uCubeDomainMin")
+        cubeLutDomainMaxLocation = GLES20.glGetUniformLocation(program, "uCubeDomainMax")
         return true
+    }
+
+    /** Loads a validated .cube file into a compact 2D GPU atlas for trilinear sampling. */
+    fun loadCubeLut(filePath: String?): Boolean {
+        if (program == 0) return false
+        if (filePath.isNullOrBlank()) {
+            releaseCubeLut()
+            return true
+        }
+        val cube = runCatching { CubeLutParser.parse(File(filePath)) }
+            .onFailure { AiproLog.w(TAG, "3D LUT parse failed: $filePath", it) }
+            .getOrNull() ?: return false
+        val texture = IntArray(1)
+        GLES20.glGenTextures(1, texture, 0)
+        if (texture[0] == 0) return false
+        val atlasWidth = cube.size * cube.size
+        val pixels = ByteBuffer.allocateDirect(atlasWidth * cube.size * 4).order(ByteOrder.nativeOrder())
+        for (blue in 0 until cube.size) {
+            for (green in 0 until cube.size) {
+                for (red in 0 until cube.size) {
+                    val source = ((blue * cube.size + green) * cube.size + red) * 3
+                    for (channel in 0..2) {
+                        val value = cube.values[source + channel].coerceIn(0f, 1f)
+                        pixels.put((value * 255f + 0.5f).toInt().coerceIn(0, 255).toByte())
+                    }
+                    pixels.put(0xFF.toByte())
+                }
+            }
+        }
+        pixels.position(0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D,
+            0,
+            GLES20.GL_RGBA,
+            atlasWidth,
+            cube.size,
+            0,
+            GLES20.GL_RGBA,
+            GLES20.GL_UNSIGNED_BYTE,
+            pixels,
+        )
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        val error = GLES20.glGetError()
+        if (error != GLES20.GL_NO_ERROR) {
+            GLES20.glDeleteTextures(1, texture, 0)
+            AiproLog.w(TAG, "3D LUT texture upload failed: GL error=$error")
+            return false
+        }
+        releaseCubeLut()
+        cubeLutTextureId = texture[0]
+        cubeLutSize = cube.size
+        cubeLutDomainMin = cube.domainMin.copyOf()
+        cubeLutDomainMax = cube.domainMax.copyOf()
+        AiproLog.i(TAG, "3D LUT loaded: $filePath size=${cube.size}")
+        return true
+    }
+
+    private fun releaseCubeLut() {
+        if (cubeLutTextureId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(cubeLutTextureId), 0)
+            cubeLutTextureId = 0
+        }
+        cubeLutSize = 0
     }
 
     /** Draws an external decoder/camera texture. [texMatrix] comes from SurfaceTexture. */
@@ -227,6 +314,13 @@ class ToneShaderProgram {
             if (externalTexture) GLES20.GL_TEXTURE_2D else GLES20.GL_TEXTURE_2D,
             if (externalTexture) 0 else textureId,
         )
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cubeLutTextureId)
+        GLES20.glUniform1i(cubeLutSamplerLocation, 2)
+        GLES20.glUniform1f(cubeLutEnabledLocation, if (cubeLutTextureId != 0) 1f else 0f)
+        GLES20.glUniform1f(cubeLutSizeLocation, cubeLutSize.toFloat())
+        GLES20.glUniform3f(cubeLutDomainMinLocation, cubeLutDomainMin[0], cubeLutDomainMin[1], cubeLutDomainMin[2])
+        GLES20.glUniform3f(cubeLutDomainMaxLocation, cubeLutDomainMax[0], cubeLutDomainMax[1], cubeLutDomainMax[2])
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniformMatrix4fv(texMatrixLocation, 1, false, texMatrix, 0)
         GLES20.glUniform1f(rollLocation, rollRadians)
@@ -290,10 +384,13 @@ class ToneShaderProgram {
         )
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     fun release() {
+        releaseCubeLut()
         if (program != 0) {
             GLES20.glDeleteProgram(program)
             program = 0
@@ -354,10 +451,15 @@ class ToneShaderProgram {
 
         const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
-            precision mediump float;
+            precision highp float;
             uniform samplerExternalOES uTexture;
             uniform sampler2D uBitmapTexture;
             uniform float uUseBitmap;
+            uniform sampler2D uCubeLut;
+            uniform float uUseCubeLut;
+            uniform float uCubeLutSize;
+            uniform vec3 uCubeDomainMin;
+            uniform vec3 uCubeDomainMax;
             uniform vec2 uStretch;
             uniform float uContrast;
             uniform float uSaturation;
@@ -377,6 +479,38 @@ class ToneShaderProgram {
             uniform vec3 uGammaRgb;
             uniform vec3 uGain;
             varying vec2 vTexCoord;
+
+            vec2 cubeUv(vec3 p) {
+                float atlasWidth = uCubeLutSize * uCubeLutSize;
+                return vec2((p.r + p.g * uCubeLutSize + 0.5) / atlasWidth,
+                            (p.b + 0.5) / uCubeLutSize);
+            }
+
+            vec3 cubeSample(vec3 p) {
+                return texture2D(uCubeLut, cubeUv(p)).rgb;
+            }
+
+            vec3 applyCubeLut(vec3 color) {
+                if (uUseCubeLut < 0.5 || uCubeLutSize < 2.0) return color;
+                vec3 domain = max(uCubeDomainMax - uCubeDomainMin, vec3(0.0001));
+                vec3 coord = clamp((color - uCubeDomainMin) / domain, 0.0, 1.0) * (uCubeLutSize - 1.0);
+                vec3 lo = floor(coord);
+                vec3 hi = min(lo + vec3(1.0), vec3(uCubeLutSize - 1.0));
+                vec3 f = fract(coord);
+                vec3 c000 = cubeSample(vec3(lo.r, lo.g, lo.b));
+                vec3 c100 = cubeSample(vec3(hi.r, lo.g, lo.b));
+                vec3 c010 = cubeSample(vec3(lo.r, hi.g, lo.b));
+                vec3 c110 = cubeSample(vec3(hi.r, hi.g, lo.b));
+                vec3 c001 = cubeSample(vec3(lo.r, lo.g, hi.b));
+                vec3 c101 = cubeSample(vec3(hi.r, lo.g, hi.b));
+                vec3 c011 = cubeSample(vec3(lo.r, hi.g, hi.b));
+                vec3 c111 = cubeSample(vec3(hi.r, hi.g, hi.b));
+                vec3 c00 = mix(c000, c100, f.r);
+                vec3 c10 = mix(c010, c110, f.r);
+                vec3 c01 = mix(c001, c101, f.r);
+                vec3 c11 = mix(c011, c111, f.r);
+                return mix(mix(c00, c10, f.g), mix(c01, c11, f.g), f.b);
+            }
 
             vec3 rgbAt(vec2 uv) {
                 return uUseBitmap > 0.5
@@ -440,6 +574,7 @@ class ToneShaderProgram {
                 float chroma = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
                 float vibranceScale = 1.0 + uVibrance * (1.0 - clamp(chroma * 1.6, 0.0, 1.0));
                 c = clamp(mix(vec3(luma), c, uSaturation * vibranceScale), 0.0, 1.0);
+                c = clamp(applyCubeLut(c), 0.0, 1.0);
 
                 gl_FragColor = vec4(c, 1.0);
             }
