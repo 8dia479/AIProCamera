@@ -60,6 +60,8 @@ data class CameraCapabilities(
     val highSpeedFpsBySize: Map<String, List<Int>> = emptyMap(),
     /** Dynamic-range profiles advertised by this camera ID (API 33+). */
     val dynamicRangeProfiles: List<String> = emptyList(),
+    /** Samsung vendor request keys whose name/type indicate a possible Log control (diagnostic only). */
+    val samsungLogRequestKeys: List<String> = emptyList(),
     // --- misc ---------------------------------------------------------------------
     val flashAvailable: Boolean,
     val logicalMultiCamera: Boolean,
