@@ -95,16 +95,6 @@ class VideoPostProcessor(
                     IllegalStateException("AI 동영상 뭉개짐 보정은 FHD 이하 원본만 지원합니다"),
                 )
             }
-            if (job.aiDeblur && frameDeblurrer == null) {
-                return@withContext Result.failure(
-                    IllegalStateException("로컬 동영상 DEBLUR 모델이 설치되지 않았거나 입력 규격이 맞지 않습니다"),
-                )
-            }
-            if (job.aiDeblur && info.width.toLong() * info.height > MAX_AI_DEBLUR_PIXELS) {
-                return@withContext Result.failure(
-                    IllegalStateException("AI 동영상 뭉개짐 보정은 FHD 이하 원본만 지원합니다"),
-                )
-            }
             val segmentCount = ((info.durationUs + SEGMENT_US - 1) / SEGMENT_US).toInt().coerceAtLeast(1)
             current = current.copy(
                 width = info.width * if (job.aiUpscale2x) 2 else 1,
