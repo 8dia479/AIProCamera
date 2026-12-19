@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aipro.ai.model.ModelTask
@@ -41,6 +42,7 @@ import com.aipro.app.CameraViewModel
 @Composable
 fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
     var pendingTask by remember { mutableStateOf(ModelTask.DENOISE) }
+    val uriHandler = LocalUriHandler.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.installModel(uri, pendingTask, "${pendingTask.label} 모델")
     }
@@ -163,8 +165,20 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
             }
             if (pendingTask == ModelTask.FRAME_INTERPOLATION) {
                 Text(
-                    "AI 슬로모션 모델 규격: 두 입력은 연속 RGB 프레임 [1,H,W,3]과 [1,H,W,3], 출력은 시간상 중간 RGB 프레임 [1,H,W,3]이어야 합니다. " +
-                        "현재는 midpoint 모델을 재귀적으로 조합해 0.5/0.25/0.1/0.05배 프레임을 생성합니다.",
+                    "지원 형식 A · Midpoint: 두 RGB 입력 [1,H,W,3] → RGB 중간 프레임 [1,H,W,3]. " +
+                        "지원 형식 B · RIFE: float32 NCHW 입력 [1,3,256,512] 2개 + 시간 비율 [1,1,1,1] → [1,3,256,512]. " +
+                        "0.5/0.25/0.1/0.05배속은 필요한 중간 프레임 수만큼 모델을 호출합니다.",
+                    fontSize = 9.sp,
+                )
+                OutlinedButton(
+                    onClick = { uriHandler.openUri("https://huggingface.co/litert-community/RIFE-4.25-Lite") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("RIFE 4.25 Lite 모델 사양 열기")
+                }
+                Text(
+                    "모델 파일: RIFE-4.25-Lite-fp32.tflite · FP32 · 약 23.75MB · MIT. " +
+                        "공식 모델 페이지에서 파일을 내려받은 뒤 위 모델 설치에서 선택하세요.",
                     fontSize = 9.sp,
                 )
             }
