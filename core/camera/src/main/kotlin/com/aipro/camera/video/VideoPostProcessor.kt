@@ -29,6 +29,7 @@ import kotlin.coroutines.coroutineContext
 class VideoPostProcessor(
     private val context: Context,
     private val frameInterpolator: ((previous: Bitmap, next: Bitmap, fractions: List<Float>) -> List<Bitmap>?)? = null,
+    private val frameUpscaler: ((source: Bitmap) -> Bitmap?)? = null,
 ) {
 
     data class Output(
@@ -68,10 +69,25 @@ class VideoPostProcessor(
                     IllegalStateException("AI 프레임 보간 모델이 준비되지 않아 슬로모션을 실행할 수 없습니다"),
                 )
             }
+            if (job.aiUpscale2x && frameUpscaler == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("AI 초해상도 모델이 준비되지 않아 동영상 업스케일을 실행할 수 없습니다"),
+                )
+            }
+            if (job.aiUpscale2x && job.slowMotionSpeed < 0.999f) {
+                return@withContext Result.failure(
+                    IllegalStateException("현재는 AI 동영상 업스케일과 AI 슬로모션을 한 작업에서 동시에 실행할 수 없습니다"),
+                )
+            }
+            if (job.aiUpscale2x && info.width.toLong() * info.height > MAX_AI_UPSCALE_PIXELS) {
+                return@withContext Result.failure(
+                    IllegalStateException("AI 동영상 2x 업스케일은 FHD 이하 원본에서만 지원합니다"),
+                )
+            }
             val segmentCount = ((info.durationUs + SEGMENT_US - 1) / SEGMENT_US).toInt().coerceAtLeast(1)
             current = current.copy(
-                width = info.width,
-                height = info.height,
+                width = info.width * if (job.aiUpscale2x) 2 else 1,
+                height = info.height * if (job.aiUpscale2x) 2 else 1,
                 rotationDegrees = info.rotationDegrees,
                 durationUs = info.durationUs,
                 segmentCount = segmentCount,
@@ -94,6 +110,8 @@ class VideoPostProcessor(
                 frameRate = info.frameRate,
                 slowMotionSpeed = job.slowMotionSpeed,
                 frameInterpolator = frameInterpolator,
+                frameUpscaler = frameUpscaler,
+                upscaleFactor = if (job.aiUpscale2x) 2 else 1,
             )
 
             val parts = current.completedSegments.toMutableList()
@@ -236,6 +254,7 @@ class VideoPostProcessor(
 
         /** 2 s segments: short enough that a pause loses little work, long enough to amortise codec setup. */
         const val SEGMENT_US = 2_000_000L
+        private const val MAX_AI_UPSCALE_PIXELS = 2_073_600L
 
         /** Default tone chain per shooting purpose; Urban is punchier, Portrait softer. */
         fun toneFor(purpose: String, nightMode: Boolean): VideoTone = when {
