@@ -693,7 +693,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 MediaStore.MediaColumns.WIDTH,
                 MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.RELATIVE_PATH,
-                MediaStore.MediaColumns.TITLE,
             )
             resolver.query(
                 collection,
@@ -708,17 +707,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
                 val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-                val descriptionColumn = cursor.getColumnIndex(MediaStore.MediaColumns.TITLE)
+                val sidecarsByUri = if (type == GalleryMediaType.VIDEO) {
+                    runCatching { sink.sidecarStore().list(limit = 1_000).associateBy { it.originalUri } }
+                        .getOrDefault(emptyMap())
+                } else emptyMap()
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
-                    val description = if (descriptionColumn >= 0) cursor.getString(descriptionColumn).orEmpty() else ""
-                    val markers = description.split(';').mapNotNull { part ->
-                        val split = part.split('=', limit = 2)
-                        if (split.size == 2) split[0] to split[1] else null
-                    }.toMap()
                     val itemUri = ContentUris.withAppendedId(collection, id).toString()
+                    val captureMetadata = sidecarsByUri[itemUri]
+                    val dynamicRange = captureMetadata?.dynamicRangeProfile ?: "SDR"
+                    val flatLogStyle = captureMetadata?.flatLogStyle == true
                     val hdrSource = type == GalleryMediaType.VIDEO &&
-                        (markers["dynamicRange"] in setOf("HDR10", "HDR10_PLUS", "HLG10") ||
+                        (dynamicRange in setOf("HDR10", "HDR10_PLUS", "HLG10") ||
                             runCatching { videoScheduler.isHdrSource(itemUri) }.getOrDefault(false))
                     result += GalleryItem(
                         uri = itemUri,
@@ -728,9 +728,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         width = cursor.getInt(widthColumn),
                         height = cursor.getInt(heightColumn),
                         relativePath = cursor.getString(pathColumn) ?: "",
-                        codec = markers["codec"].orEmpty(),
-                        dynamicRangeProfile = markers["dynamicRange"] ?: "SDR",
-                        flatLogStyle = markers["flatLogStyle"] == "true",
+                        codec = captureMetadata?.videoCodec.orEmpty(),
+                        dynamicRangeProfile = dynamicRange,
+                        flatLogStyle = flatLogStyle,
                         hdrSource = hdrSource,
                     )
                 }
@@ -1428,11 +1428,33 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         val state = _ui.value
                         // The current GL post processor is SDR-only. Preserve HDR/Flat masters rather
                         // than silently converting them through an SDR shader and losing metadata.
-                        sink.updateVideoMetadata(
-                            uri = outcome.uri,
-                            codec = outcome.codec,
-                            dynamicRangeProfile = outcome.dynamicRangeProfile,
-                            flatLogStyle = outcome.flatLogStyle,
+                        sink.writeSidecar(
+                            CaptureRecord(
+                                id = UUID.randomUUID().toString(),
+                                createdAtEpochMs = System.currentTimeMillis(),
+                                mode = CaptureMode.VIDEO.name,
+                                shootingPurpose = state.purpose.name,
+                                nightMode = state.nightMode,
+                                lens = state.capabilities?.lensType?.name ?: "UNKNOWN",
+                                facing = state.capabilities?.facing?.name ?: "BACK",
+                                cameraId = state.selectedCameraId.orEmpty(),
+                                originalUri = outcome.uri,
+                                originalPath = outcome.path,
+                                mimeType = "video/mp4",
+                                width = outcome.width,
+                                height = outcome.height,
+                                iso = null,
+                                exposureTimeNs = null,
+                                focalLengthMm = null,
+                                fNumber = null,
+                                whiteBalanceMode = null,
+                                exposureCompensationEv = null,
+                                focusDistanceDiopters = null,
+                                processingStatus = ProcessingStatus.ORIGINAL_ONLY.name,
+                                videoCodec = outcome.codec,
+                                dynamicRangeProfile = outcome.dynamicRangeProfile,
+                                flatLogStyle = outcome.flatLogStyle,
+                            ),
                         )
                         val preserveMaster = outcome.dynamicRangeProfile != "SDR" ||
                             outcome.flatLogStyle || outcome.codec.contains("HDR", ignoreCase = true)
