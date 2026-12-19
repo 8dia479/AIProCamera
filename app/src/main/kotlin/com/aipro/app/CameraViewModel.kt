@@ -235,8 +235,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // Sensor roll feeds the live preview and photo capture. Video samples are captured
         // separately above so they retain the full sensor timestamp cadence.
         viewModelScope.launch {
-            // 50 Hz sensor data goes straight to the renderer. Recomposition is throttled to 5 Hz,
-            // which is what made the screen feel frozen when horizon lock was switched on.
+            // The sensor controller publishes a smooth 120 Hz roll flow; the status text below
+            // is independently throttled so high-rate sensor callbacks never flood Compose.
             var lastUiUpdateNanos = 0L
             horizonController.rollDegrees.collect { roll ->
                 // The preview matrix (TextureView.setTransform) applies the leveling, so the GL tone
