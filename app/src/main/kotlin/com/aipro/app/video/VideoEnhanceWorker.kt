@@ -5,6 +5,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.aipro.ai.performance.PerformanceGovernor
+import com.aipro.ai.backend.BackendProbe
+import com.aipro.ai.model.ModelManager
+import com.aipro.ai.pipeline.FrameInterpolationRunner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.aipro.camera.video.VideoJobStatus
 import com.aipro.camera.video.VideoPostProcessor
 import com.aipro.common.AiproLog
@@ -36,7 +41,25 @@ class VideoEnhanceWorker(
         }
 
         val sink = MediaStoreSink(applicationContext)
-        val processor = VideoPostProcessor(applicationContext)
+        val frameInterpolator = if (job.slowMotionSpeed < 0.999f) {
+            withContext(Dispatchers.Default) {
+                val models = ModelManager(applicationContext)
+                val backend = BackendProbe.probe(applicationContext).selected
+                FrameInterpolationRunner(
+                    models = models,
+                    backend = backend,
+                    threads = governor.recommendedThreads(),
+                ).takeIf { it.isReady() }
+            }
+        } else null
+        val processor = VideoPostProcessor(applicationContext) { previous, next, fraction ->
+            frameInterpolator?.interpolate(previous, next, fraction)
+        }.let { processor ->
+            if (job.slowMotionSpeed < 0.999f && frameInterpolator == null) {
+                // A missing or incompatible local model is a hard failure, never a frame-duplicate fallback.
+                processor
+            } else processor
+        }
         setProgress(workDataOf(KEY_PROGRESS to job.progress))
 
         val result = processor.process(
