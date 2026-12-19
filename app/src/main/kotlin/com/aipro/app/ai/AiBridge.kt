@@ -136,7 +136,12 @@ class MediaStoreEnhancedDestination(
 ) : EnhancedDestination {
 
     override fun saveEnhanced(bitmap: Bitmap, record: CaptureRecord, result: EnhancementResult): String? = runCatching {
-        val sourceOrientation = runCatching {
+        val sourceMime = context.contentResolver.getType(Uri.parse(record.originalUri)).orEmpty()
+        // ImageDecoder applies HEIF container orientation to the decoded bitmap. JPEG BitmapFactory
+        // decoding above does not, so only JPEG sources need their original orientation tag copied.
+        val sourceOrientation = if (
+            sourceMime.contains("heic", ignoreCase = true) || sourceMime.contains("heif", ignoreCase = true)
+        ) null else runCatching {
             context.contentResolver.openInputStream(Uri.parse(record.originalUri))?.use { input ->
                 ExifInterface(input).getAttribute(ExifInterface.TAG_ORIENTATION)
             }
@@ -152,9 +157,8 @@ class MediaStoreEnhancedDestination(
             runCatching { sink.delete(target.uri) }
             throw error
         }
-        // The decoder works on stored pixel coordinates, not Exif-oriented display coordinates.
-        // Copy the original orientation tag so both normal and tiled full-resolution edits display
-        // with the same rotation without allocating a second rotated 50 MP bitmap.
+        // JPEG BitmapFactory/region decode keeps sensor pixel coordinates. Copy its orientation
+        // tag instead of rotating a large output bitmap. HEIF ImageDecoder output is already oriented.
         sourceOrientation?.let { orientation ->
             runCatching {
                 context.contentResolver.openFileDescriptor(Uri.parse(target.uri), "rw")?.use { descriptor ->
