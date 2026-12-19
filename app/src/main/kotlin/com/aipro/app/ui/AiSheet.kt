@@ -197,7 +197,18 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
             }
             if (pendingTask == ModelTask.SUPER_RESOLUTION) {
                 Text(
-                    "초해상도 모델 규격: RGB 입력 [1,H,W,3], RGB 출력 [1,2H,2W,3] 이상. 사진은 모델의 출력 배율을 사용하고, 동영상 2x 업스케일은 FHD 이하 입력만 지원합니다.",
+                    "Qualcomm Real-ESRGAN-General-x4v3 LiteRT 모델을 권장합니다. 128×128 RGB 입력 → 512×512 RGB 출력이며, " +
+                        "모델 출력 NHWC/NCHW를 모두 처리합니다. 앱은 선택한 2x/4x 배율로 출력 래스터를 제한합니다.",
+                    fontSize = 9.sp,
+                )
+                OutlinedButton(
+                    onClick = { uriHandler.openUri("https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Qualcomm Real-ESRGAN 모델 파일 열기")
+                }
+                Text(
+                    "Qualcomm 모델 카드에 사전 내보낸 TFLITE FP32/W8A8 파일이 제공됩니다. Snapdragon NPU 가속 여부는 이 앱의 LiteRT 런타임 탐지와 실제 기기 테스트로 별도 확인해야 합니다.",
                     fontSize = 9.sp,
                 )
             }
