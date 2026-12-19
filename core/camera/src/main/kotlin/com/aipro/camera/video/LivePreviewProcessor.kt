@@ -36,6 +36,7 @@ class LivePreviewProcessor(
     private val tone = AtomicReference(initialTone)
     private val roll = AtomicReference(0f)
     private val zoom = AtomicReference(1f)
+    private val focusPeaking = AtomicBoolean(false)
     private val frameAvailable = AtomicBoolean(false)
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -52,6 +53,9 @@ class LivePreviewProcessor(
     private val texMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
     fun setTone(next: VideoTone) = tone.set(next)
+
+    /** Adds a red high-frequency edge overlay to the live view only. */
+    fun setFocusPeaking(enabled: Boolean) = focusPeaking.set(enabled)
 
     fun setRollRadians(radians: Float, fillZoom: Float = 1f) {
         roll.set(radians)
@@ -134,6 +138,7 @@ class LivePreviewProcessor(
                 texelWidth = 1f / bufferWidth.coerceAtLeast(1),
                 texelHeight = 1f / bufferHeight.coerceAtLeast(1),
                 aspect = bufferWidth.toFloat() / bufferHeight.coerceAtLeast(1),
+                focusPeaking = focusPeaking.get(),
             )
             eglCore.swapBuffers(window)
         }
