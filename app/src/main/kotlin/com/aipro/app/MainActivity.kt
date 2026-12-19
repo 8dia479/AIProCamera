@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         syncDisplayRotation()
+        // The TextureView can survive while Camera2's session was revoked by another app.
+        viewModel.onHostResume()
     }
 
     private fun requestPermissionsIfNeeded() {
