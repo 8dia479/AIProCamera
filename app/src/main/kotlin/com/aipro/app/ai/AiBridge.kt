@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import com.aipro.ai.pipeline.CaptureSource
 import com.aipro.ai.pipeline.RegionCaptureSource
@@ -106,14 +107,38 @@ class MediaStoreCaptureSource(private val context: Context) : CaptureSource, Reg
 
 class MediaStoreEnhancedDestination(
     private val sink: MediaStoreSink,
+    private val context: Context,
 ) : EnhancedDestination {
 
     override fun saveEnhanced(bitmap: Bitmap, record: CaptureRecord, result: EnhancementResult): String? = runCatching {
+        val sourceOrientation = runCatching {
+            context.contentResolver.openInputStream(Uri.parse(record.originalUri))?.use { input ->
+                ExifInterface(input).getAttribute(ExifInterface.TAG_ORIENTATION)
+            }
+        }.getOrNull()
         val target = sink.createImageTarget("image/jpeg", CameraController.ENHANCED_IMAGE_DIR, "jpg")
-        target.outputStream.use { stream ->
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 97, stream)) error("JPEG 압축 실패")
+        try {
+            target.outputStream.use { stream ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 97, stream)) error("JPEG 압축 실패")
+            }
+            target.close()
+        } catch (error: Throwable) {
+            runCatching { target.close() }
+            runCatching { sink.delete(target.uri) }
+            throw error
         }
-        target.close()
+        // The decoder works on stored pixel coordinates, not Exif-oriented display coordinates.
+        // Copy the original orientation tag so both normal and tiled full-resolution edits display
+        // with the same rotation without allocating a second rotated 50 MP bitmap.
+        sourceOrientation?.let { orientation ->
+            runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(target.uri), "rw")?.use { descriptor ->
+                    val exif = ExifInterface(descriptor.fileDescriptor)
+                    exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation)
+                    exif.saveAttributes()
+                } ?: error("보정본 EXIF 파일을 다시 열 수 없습니다")
+            }.onFailure { AiproLog.w("Destination", "orientation metadata copy failed", it) }
+        }
         AiproLog.i("Destination", "enhanced saved: ${target.uri} (${result.steps.size} steps)")
         target.uri
     }.onFailure { AiproLog.e("Destination", "enhanced save failed", it) }.getOrNull()
