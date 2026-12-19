@@ -19,7 +19,7 @@ import kotlin.math.hypot
  * Gyroscope + accelerometer horizon estimator.
  *
  * Sensor events are processed on a private thread at the fastest cadence the HAL exposes. The filter runs for every sample,
- * while the renderer receives a bounded ~60 Hz flow so a high-rate gyro cannot flood TextureView
+ * while the renderer receives a bounded ~120 Hz flow so a high-rate gyro cannot flood TextureView
  * property updates or starve camera callbacks. The thread is created only while the lock is active
  * and is stopped when the ViewModel is cleared.
  */
@@ -175,11 +175,14 @@ class HorizonLockController(context: Context) : SensorEventListener {
             }
         }
 
-        _rollDegrees.value = roll
-        lastPublishedTimestampNanos = event.timestamp
-        // Record every sensor timestamp directly; a conflated StateFlow is not precise enough
-        // for fast rotations during video.
+        // Preserve every sensor event for still capture and timestamped video, independently of
+        // the UI flow. Publishing the UI angle at 120 Hz is enough for smooth display rotation and
+        // avoids flooding the main thread when the HAL reports 400–1000 Hz.
         runCatching { onSample?.invoke(event.timestamp, roll) }
+        if (lastPublishedTimestampNanos == 0L || event.timestamp - lastPublishedTimestampNanos >= 8_333_333L) {
+            _rollDegrees.value = roll
+            lastPublishedTimestampNanos = event.timestamp
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
