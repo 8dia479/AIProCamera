@@ -222,6 +222,7 @@ fun GalaxyBottomControls(
             )
         }
         ZoomPills(state = state, vm = vm)
+        DigitalZoomControl(state = state, vm = vm)
         if (state.showProPanel) {
             ProControlStack(state, vm, maxHeight = if (compact) 180 else 230)
         }
@@ -299,6 +300,28 @@ private fun ZoomPills(state: CameraUiState, vm: CameraViewModel) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DigitalZoomControl(state: CameraUiState, vm: CameraViewModel) {
+    val caps = state.capabilities ?: return
+    val maxZoom = caps.maxDigitalZoom
+    if (maxZoom <= 1.01f) return
+    val zoom = state.manual.zoomRatio.coerceIn(1f, maxZoom)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 38.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("1×", color = Color(0xCCFFFFFF), fontSize = 10.sp)
+        androidx.compose.material3.Slider(
+            value = zoom,
+            onValueChange = { value -> vm.updateManual { it.copy(zoomRatio = value) } },
+            valueRange = 1f..maxZoom,
+            modifier = Modifier.weight(1f),
+        )
+        Text(String.format("%.1f×", zoom), color = GalaxyYellow, fontSize = 10.sp)
     }
 }
 
