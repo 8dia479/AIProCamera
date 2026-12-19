@@ -217,6 +217,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // Capture the fused sensor stream directly at sensor cadence for video. The UI
         // StateFlow is intentionally not used for this: it can conflate fast samples.
         horizonController.onSample = { timestampNanos, roll ->
+            // Update the still-capture angle directly on the sensor thread; waiting for the
+            // conflated StateFlow/UI collector can leave a stale angle during a fast turn.
+            controller.setHorizonRoll(if (_ui.value.horizonLock && horizonController.isSupported) roll else 0f)
             val startedAt = recordingSensorStartNanos
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
