@@ -264,11 +264,19 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                                     highlights = highlights,
                                     gamma = gamma,
                                 ),
+                                slowMotionSpeed = slowMotionSpeed,
                             )
                         }
                     },
+                    enabled = selected.type == GalleryMediaType.PHOTO ||
+                        slowMotionSpeed >= 0.999f || vm.isFrameInterpolationReady(),
                     modifier = Modifier.weight(1f),
-                ) { Text("수동 보정 저장") }
+                ) {
+                    Text(
+                        if (selected.type == GalleryMediaType.VIDEO && slowMotionSpeed < 0.999f) "AI 슬로우모션"
+                        else "수동 보정 저장",
+                    )
+                }
                 Button(
                     onClick = { vm.enhanceGalleryItem(selected) },
                     modifier = Modifier.weight(1f),
