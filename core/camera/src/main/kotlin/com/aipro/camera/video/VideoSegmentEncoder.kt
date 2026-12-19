@@ -3,7 +3,6 @@ package com.aipro.camera.video
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
-import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
