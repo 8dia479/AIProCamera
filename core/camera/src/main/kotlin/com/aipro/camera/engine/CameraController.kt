@@ -404,7 +404,7 @@ class CameraController(context: Context) {
     // ------------------------------------------------------------- open / close
 
     suspend fun openCamera(id: String) = cameraOpenMutex.withLock {
-        if (cameraId == id && device != null && session != null && previewSurface != null) return@withLock
+        if (cameraId == id && device != null) return@withLock
         closeSession()
         closeDevice()
         val caps = capabilities(id) ?: run {
