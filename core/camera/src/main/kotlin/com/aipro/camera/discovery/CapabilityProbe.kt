@@ -64,10 +64,12 @@ object CapabilityProbe {
         val yuvSizes = map?.getOutputSizes(android.graphics.ImageFormat.YUV_420_888)?.map { it.toInfo() } ?: emptyList()
         val videoSizes = map?.getOutputSizes(android.media.MediaRecorder::class.java)?.map { it.toInfo() } ?: emptyList()
 
-        // HEIF stills are exposed through the HEIC image format constant (API 33+).
-        val heifSupported = runCatching {
-            !map?.getOutputSizes(android.graphics.ImageFormat.HEIC).isNullOrEmpty()
-        }.getOrDefault(false)
+        // HEIF stills are exposed as HEIC output sizes. Keep the exact advertised sizes:
+        // they are not interchangeable with JPEG sizes on every Camera2 implementation.
+        val heifSizes = runCatching {
+            map?.getOutputSizes(android.graphics.ImageFormat.HEIC)?.map { it.toInfo() }.orEmpty()
+        }.getOrDefault(emptyList())
+        val heifSupported = heifSizes.isNotEmpty()
         // Ultra HDR (JPEG_R) is API 34+; querying it on older devices simply returns no sizes.
         val jpegRSupported = runCatching {
             map?.getOutputSizes(android.graphics.ImageFormat.JPEG_R).isNullOrEmpty() == false
