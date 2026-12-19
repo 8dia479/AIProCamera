@@ -48,6 +48,8 @@ fun CameraPreview(
     rollDegrees: StateFlow<Float>? = null,
     /** Additional manual sensor correction. Zero means no extra correction. */
     rotationOffset: Int? = null,
+    /** Use the whole display viewport and crop the preview instead of letterboxing. */
+    fillViewport: Boolean = false,
 ) {
     var textureView by remember { mutableStateOf<TextureView?>(null) }
     val applier = remember { TransformApplier() }
@@ -63,7 +65,8 @@ fun CameraPreview(
         else displayAspect
 
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val viewport = fitInside(maxWidth, maxHeight, effectiveDisplayAspect)
+        val viewport = if (fillViewport) maxWidth to maxHeight
+        else fitInside(maxWidth, maxHeight, effectiveDisplayAspect)
 
         applier.transform = { view ->
             applyViewTransform(
