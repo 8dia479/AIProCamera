@@ -421,7 +421,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                             vm.enhanceGalleryItem(
                                 selected,
                                 isProGrade = selected.flatLogStyle,
-                                VideoTone(
+                                videoTone = VideoTone(
                                     contrast = contrast,
                                     saturation = saturation,
                                     sharpen = sharpen,
