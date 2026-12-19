@@ -184,6 +184,7 @@ class CameraController(context: Context) {
     private var multiFrameSize: Size = Size(4000, 3000)
     private var pendingYuvFrame: kotlinx.coroutines.CompletableDeferred<YuvFrame>? = null
     private var stillSize: Size = Size(4000, 3000)
+    @Volatile private var preferredStillSize: SizeInfo? = null
 
     private var mode: CaptureMode = CaptureMode.PHOTO
     private var manual = ManualSettings()
@@ -447,10 +448,53 @@ class CameraController(context: Context) {
         stillSize = Size(plan.streamSize.width, plan.streamSize.height)
     }
 
+    /** JPEG sizes the current camera can deliver at the selected aspect, capped at the stable 12.5 MP path. */
+    fun photoResolutionOptions(): List<SizeInfo> {
+        val caps = cameraId?.let { capabilities(it) } ?: return emptyList()
+        return caps.jpegSizes.ifEmpty { caps.yuvSizes }
+            .filter { size ->
+                val pixels = size.width.toLong() * size.height
+                pixels <= MAX_STILL_PIXELS &&
+                    kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+            }
+            .distinct()
+            .sortedByDescending { it.width.toLong() * it.height }
+    }
+
+    fun selectedPhotoResolution(): SizeInfo =
+        preferredStillSize?.takeIf { it in photoResolutionOptions() }
+            ?: SizeInfo(stillSize.width, stillSize.height)
+
+    fun setPhotoResolution(size: SizeInfo): Boolean {
+        if (size !in photoResolutionOptions()) return false
+        preferredStillSize = size
+        val caps = cameraId?.let { capabilities(it) } ?: return false
+        val oldStill = stillSize
+        val oldPreview = previewSize
+        stillSize = Size(size.width, size.height)
+        previewSize = choosePreviewSize(caps, viewSize)
+        alignStillToPreview(caps)
+        previewTexture?.setDefaultBufferSize(previewSize.width, previewSize.height)
+        updateGeometry(caps)
+        publishActiveCamera(caps)
+        if (device != null && mode == CaptureMode.PHOTO) {
+            handler.post {
+                if (oldStill != stillSize || oldPreview != previewSize) recreateSession()
+                else applyRepeatingRequest()
+            }
+        }
+        return true
+    }
+
     private fun chooseStillSize(caps: CameraCapabilities): Size {
-        val sizes = caps.jpegSizes.ifEmpty { caps.yuvSizes }
-        val plan = RatioSizing.plan(sizes, stillAspect, maxPixels = MAX_STILL_PIXELS)
-        val chosen = plan?.streamSize ?: SizeInfo(4000, 3000)
+        val available = caps.jpegSizes.ifEmpty { caps.yuvSizes }
+        val preferred = preferredStillSize?.takeIf { size ->
+            size in available &&
+                size.width.toLong() * size.height <= MAX_STILL_PIXELS &&
+                kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+        }
+        val chosen = preferred ?: RatioSizing.plan(available, stillAspect, maxPixels = MAX_STILL_PIXELS)?.streamSize
+            ?: SizeInfo(4000, 3000)
         return Size(chosen.width, chosen.height)
     }
 
