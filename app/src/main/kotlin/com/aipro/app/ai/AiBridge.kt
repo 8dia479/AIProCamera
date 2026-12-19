@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
-import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import com.aipro.ai.pipeline.CaptureSource
