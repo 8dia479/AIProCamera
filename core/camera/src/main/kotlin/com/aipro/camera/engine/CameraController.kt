@@ -1887,6 +1887,10 @@ class CameraController(context: Context) {
     suspend fun stopRecording(sink: MediaSink): Result<VideoOutcome> {
         val target = recorderTarget ?: return Result.failure(IllegalStateException("녹화 중이 아닙니다"))
         val size = recorderSize ?: Size(1920, 1080)
+        val completedDynamicRangeProfile = recordingDynamicRangeProfile
+        val completedFlatLogStyle = videoFlatLogEnabled &&
+            completedDynamicRangeProfile == DynamicRangeProfiles.STANDARD
+        val completedCodecLabel = recordingCodecLabel
         // MediaRecorder.stop() throws "stop failed" when the encoder has not produced a
         // complete MP4 sample/keyframe yet. Samsung's camera/HEVC pipeline can take longer
         // to emit its first decodable sample, so keep the recorder running for at least 1.2 s.
@@ -1922,9 +1926,18 @@ class CameraController(context: Context) {
                 sizeBytes = runCatching { sink.fileSize(target.uri) }.getOrDefault(0L),
                 width = size.width,
                 height = size.height,
-                codec = recordingCodecLabel,
+                codec = completedCodecLabel,
+                dynamicRangeProfile = dynamicRangeProfileName(completedDynamicRangeProfile),
+                flatLogStyle = completedFlatLogStyle,
             ),
         )
+    }
+
+    private fun dynamicRangeProfileName(profile: Long): String = when (profile) {
+        DynamicRangeProfiles.HLG10 -> "HLG10"
+        DynamicRangeProfiles.HDR10 -> "HDR10"
+        DynamicRangeProfiles.HDR10_PLUS -> "HDR10_PLUS"
+        else -> "SDR"
     }
 
     private fun releaseRecorder(deleteFile: Boolean) {
