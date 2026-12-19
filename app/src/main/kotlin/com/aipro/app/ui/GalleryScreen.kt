@@ -114,6 +114,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var gamma by remember(selected.uri) { mutableFloatStateOf(1f) }
             var slowMotionSpeed by remember(selected.uri) { mutableFloatStateOf(1.0f) }
             var videoUpscale2x by remember(selected.uri) { mutableStateOf(false) }
+            var videoDeblur by remember(selected.uri) { mutableStateOf(false) }
             var eraseMode by remember(selected.uri) { mutableStateOf(false) }
             val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
             var eraseViewportWidth by remember(selected.uri) { mutableFloatStateOf(0f) }
@@ -184,6 +185,29 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                             "로컬 초해상도 모델 사용 · FHD 이하 입력만 4K 출력으로 생성 가능"
                         } else {
                             "SUPER_RESOLUTION 2x 모델 설치 필요 · 원본 FHD 이하 권장"
+                        },
+                        color = Color(0xFFFFD166),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        if (videoDeblur) "AI 뭉개짐 보정 ✓" else "AI 뭉개짐 보정",
+                        color = if (videoDeblur) Color(0xFFFFD166) else Color.White,
+                        fontSize = 11.sp,
+                        modifier = Modifier.clickable { videoDeblur = !videoDeblur }.padding(7.dp),
+                    )
+                }
+                if (videoDeblur) {
+                    Text(
+                        if (vm.isVideoDeblurReady()) {
+                            "FHD 이하 프레임을 로컬 DEBLUR 모델로 복원 · 원본 영상은 유지"
+                        } else {
+                            "DEBLUR 단일 입력 모델 설치 필요 · AI 처리 메뉴에서 모델 설치"
                         },
                         color = Color(0xFFFFD166),
                         fontSize = 9.sp,
@@ -293,11 +317,14 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                                 ),
                                 slowMotionSpeed = slowMotionSpeed,
                                 aiUpscale2x = videoUpscale2x,
+                                aiDeblur = videoDeblur,
                             )
                         }
                     },
                     enabled = selected.type == GalleryMediaType.PHOTO ||
-                        slowMotionSpeed >= 0.999f || vm.isFrameInterpolationReady(),
+                        (slowMotionSpeed >= 0.999f || vm.isFrameInterpolationReady()) &&
+                        (!videoUpscale2x || vm.isVideoUpscaleReady()) &&
+                        (!videoDeblur || vm.isVideoDeblurReady()),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
