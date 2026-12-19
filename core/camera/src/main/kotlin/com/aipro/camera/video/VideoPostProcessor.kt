@@ -268,7 +268,6 @@ class VideoPostProcessor(
         const val SEGMENT_US = 2_000_000L
         private const val MAX_AI_UPSCALE_PIXELS = 2_073_600L
         private const val MAX_AI_DEBLUR_PIXELS = 2_073_600L
-        private const val MAX_AI_DEBLUR_PIXELS = 2_073_600L
 
         /** Default tone chain per shooting purpose; Urban is punchier, Portrait softer. */
         fun toneFor(purpose: String, nightMode: Boolean): VideoTone = when {
