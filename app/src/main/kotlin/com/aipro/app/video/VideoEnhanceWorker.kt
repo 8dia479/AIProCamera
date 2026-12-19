@@ -8,6 +8,7 @@ import com.aipro.ai.performance.PerformanceGovernor
 import com.aipro.ai.backend.BackendProbe
 import com.aipro.ai.model.ModelManager
 import com.aipro.ai.pipeline.FrameInterpolationRunner
+import com.aipro.ai.pipeline.VideoSuperResolutionRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.aipro.camera.video.VideoJobStatus
@@ -41,25 +42,38 @@ class VideoEnhanceWorker(
         }
 
         val sink = MediaStoreSink(applicationContext)
-        val frameInterpolator = if (job.slowMotionSpeed < 0.999f) {
+        val aiRunners = if (job.slowMotionSpeed < 0.999f || job.aiUpscale2x) {
             withContext(Dispatchers.Default) {
                 val models = ModelManager(applicationContext)
                 val backend = BackendProbe.probe(applicationContext).selected
-                FrameInterpolationRunner(
-                    models = models,
-                    backend = backend,
-                    threads = governor.recommendedThreads(),
-                ).takeIf { it.isReady() }
+                val interpolation = if (job.slowMotionSpeed < 0.999f) {
+                    FrameInterpolationRunner(
+                        models = models,
+                        backend = backend,
+                        threads = governor.recommendedThreads(),
+                    ).takeIf { it.isReady() }
+                } else null
+                val upscaler = if (job.aiUpscale2x) {
+                    VideoSuperResolutionRunner(
+                        models = models,
+                        backend = backend,
+                        threads = governor.recommendedThreads(),
+                    ).takeIf { it.isReady() }
+                } else null
+                interpolation to upscaler
             }
         } else null
-        val processor = if (job.slowMotionSpeed < 0.999f && frameInterpolator != null) {
-            VideoPostProcessor(applicationContext) { previous, next, fractions ->
-                frameInterpolator.interpolateBatch(previous, next, fractions)
-            }
-        } else {
-            // Passing null makes the processor fail before decoding; it never silently duplicates frames.
-            VideoPostProcessor(applicationContext)
-        }
+        val frameInterpolator: ((android.graphics.Bitmap, android.graphics.Bitmap, List<Float>) -> List<android.graphics.Bitmap>?)? =
+            aiRunners?.first?.let { runner -> { previous, next, fractions ->
+                runner.interpolateBatch(previous, next, fractions)
+            } }
+        val frameUpscaler: ((android.graphics.Bitmap) -> android.graphics.Bitmap?)? =
+            aiRunners?.second?.let { runner -> { source -> runner.upscale(source) } }
+        val processor = VideoPostProcessor(
+            context = applicationContext,
+            frameInterpolator = frameInterpolator,
+            frameUpscaler = frameUpscaler,
+        )
         setProgress(workDataOf(KEY_PROGRESS to job.progress))
 
         val result = processor.process(
