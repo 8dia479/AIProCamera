@@ -31,6 +31,8 @@ class HorizonModelAnalyzer(private val models: ModelManager) : Closeable {
     private var cachedPath: String? = null
     private var cachedModified: Long = -1L
     private var interpreter: LiteRtInterpreter? = null
+    // Keep the direct model buffer alive for the lifetime of the native LiteRT interpreter.
+    private var cachedModelBuffer: ByteBuffer? = null
 
     @Synchronized
     fun analyze(
@@ -90,6 +92,7 @@ class HorizonModelAnalyzer(private val models: ModelManager) : Closeable {
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
             .apply { put(bytes); rewind() }
         return InterpreterFactory.create(buffer, threads = 1).also {
+            cachedModelBuffer = buffer
             cachedPath = file.absolutePath
             cachedModified = modified
             interpreter = it
@@ -99,6 +102,7 @@ class HorizonModelAnalyzer(private val models: ModelManager) : Closeable {
     private fun closeInterpreter() {
         interpreter?.close()
         interpreter = null
+        cachedModelBuffer = null
         cachedPath = null
         cachedModified = -1L
     }
