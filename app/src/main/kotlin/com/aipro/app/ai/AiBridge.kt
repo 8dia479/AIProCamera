@@ -61,7 +61,7 @@ class MediaStoreCaptureSource(private val context: Context) : CaptureSource, Reg
                     bounds.right.coerceIn(1, width),
                     bounds.bottom.coerceIn(1, height),
                 )
-                if (safe.isEmpty) return null
+                if (safe.width() <= 0 || safe.height() <= 0) return null
                 val options = BitmapFactory.Options().apply {
                     inSampleSize = 1
                     inPreferredConfig = Bitmap.Config.ARGB_8888
