@@ -158,10 +158,17 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
             }
             if (pendingTask == ModelTask.OBJECT_REMOVAL) {
                 Text(
-                    "AI 지우개 모델 규격: 2개 입력 텐서 필요. 첫 번째는 RGB 이미지 [1,H,W,3], 두 번째는 단일 채널 마스크 [1,H,W,1]. " +
-                        "마스크의 흰색 영역을 교체하고 검은색 영역은 보존해야 합니다. 모델 설명에 이 규격이 명시된 파일만 설치하세요.",
+                    "권장 LaMa-Dilated LiteRT 모델: 2개 입력 텐서. RGB 이미지 [1,512,512,3] UINT8 + " +
+                        "단일 채널 마스크 [1,512,512,1] UINT8. 흰색(255)은 교체, 검정(0)은 보존합니다. " +
+                        "INT8 양자화 파일은 약 44MB이며 Apache-2.0 라이선스입니다.",
                     fontSize = 9.sp,
                 )
+                OutlinedButton(
+                    onClick = { uriHandler.openUri("https://huggingface.co/Mateus24232u/lama_dilated_int8") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("LaMa-Dilated 모델 파일 안내 열기")
+                }
             }
             if (pendingTask == ModelTask.FRAME_INTERPOLATION) {
                 Text(
