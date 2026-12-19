@@ -143,7 +143,12 @@ private fun FlexQuickPanel(state: CameraUiState, vm: CameraViewModel, modifier: 
             )
             Text(
                 if (state.mode == CaptureMode.VIDEO) {
-                    if (state.capabilities?.videoStabilizationModes?.contains(1) == true) "EIS 기본" else "기본 손떨림 보정"
+                    when {
+                        state.videoFps >= 120 -> "고속 촬영 · EIS 제한"
+                        state.capabilities?.videoStabilizationModes?.contains(1) == true -> "EIS 기본"
+                        state.capabilities?.opticalStabilizationSupported == true -> "OIS 기본"
+                        else -> "손떨림 보정 미지원"
+                    }
                 } else "빠른 센서 수평",
                 color = Color(0xFFCCCCCC),
                 fontSize = 10.sp,
@@ -160,8 +165,12 @@ private fun FlexQuickPanel(state: CameraUiState, vm: CameraViewModel, modifier: 
             if (state.mode == CaptureMode.VIDEO) FlexQuickAction("액션", state.actionMode) { vm.toggleActionMode() }
         }
         Text(
-            if (state.mode == CaptureMode.VIDEO) {
+            if (state.mode == CaptureMode.VIDEO && state.videoFps >= 120) {
+                "고속 촬영: 일부 손떨림 보정과 센서 추적 액션 크롭이 제한될 수 있음"
+            } else if (state.mode == CaptureMode.VIDEO && state.actionMode) {
                 "액션 모드: 센서 추적 크롭 · 출력 해상도 고정"
+            } else if (state.mode == CaptureMode.VIDEO) {
+                "일반 동영상: 지원되는 기본 EIS/OIS 사용"
             } else {
                 "센서 수평 보정 · 사진 촬영 시에도 최신 센서 각도 사용"
             },
