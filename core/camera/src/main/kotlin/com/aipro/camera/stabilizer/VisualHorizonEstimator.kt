@@ -43,7 +43,9 @@ class VisualHorizonEstimator {
         // Sample every 3 pixels. Require a strong vertical luma gradient so texture and
         // vertical edges contribute less to the dominant horizontal-line direction.
         val step = 3
-        for (y in 2 until height - 2 step step) {
+        // Keep full vertical sampling: a one-pixel horizon can fall between stepped rows.
+        // Horizontal decimation still bounds the work while avoiding phase-dependent misses.
+        for (y in 2 until height - 2) {
             for (x in 2 until width - 2 step step) {
                 val gx = sobelX(buffer, x, y, rowStride, pixelStride, limit)
                 val gy = sobelY(buffer, x, y, rowStride, pixelStride, limit)
