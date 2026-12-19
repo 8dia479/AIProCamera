@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 enum class ModelTask(val label: String) {
     SCENE_RECOGNITION("장면 인식"),
     DENOISE("노이즈 제거"),
+    DEBLUR("흐림 보정"),
     SUPER_RESOLUTION("업스케일링"),
     PORTRAIT("인물 처리");
 
