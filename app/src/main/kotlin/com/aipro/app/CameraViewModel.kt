@@ -1483,7 +1483,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun capture() {
         val state = _ui.value
         if (state.engineState is EngineState.Capturing) return
-        val maximumResolution = state.photoResolution?.let {
+        val maximumResolution = state.stillFormat == StillFormat.JPEG && state.photoResolution?.let {
             it in state.capabilities?.maximumResolutionJpegSizes.orEmpty()
         } == true
         if (maximumResolution) {
