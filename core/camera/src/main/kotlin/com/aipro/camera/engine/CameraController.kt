@@ -839,7 +839,7 @@ class CameraController(context: Context) {
         builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
         builder.set(CaptureRequest.SENSOR_SENSITIVITY, targetIso)
         builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, targetExposureNs)
-        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, (targetExposureNs * 1.2).toLong().coerceAtLeast(targetExposureNs))
+        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(targetExposureNs, 33_333_333L))
         AiproLog.i(TAG, "horizon freeze exposure ISO=$targetIso shutter=1/1000s (sensor range clamped)")
     }
 
