@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 class VideoEnhanceScheduler(private val context: Context) {
 
     private val store = VideoJobStore(context)
+    private val processor = com.aipro.camera.video.VideoPostProcessor(context)
+
+    fun isHdrSource(uri: String): Boolean = processor.isHdrSource(uri)
 
     /** Creates and persists a job for a finished recording, then schedules it. */
     fun enqueue(
