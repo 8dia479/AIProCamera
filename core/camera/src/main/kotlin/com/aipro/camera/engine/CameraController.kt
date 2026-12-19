@@ -1240,10 +1240,24 @@ class CameraController(context: Context) {
     ): Result<CaptureOutcome> {
         val caps = cameraId?.let { capabilities(it) } ?: return Result.failure(IllegalStateException("카메라가 열려 있지 않습니다"))
         if (mode != CaptureMode.PHOTO) return Result.failure(IllegalStateException("사진 모드가 아닙니다"))
-        if (request.format != StillFormat.JPEG) {
-            return Result.failure(UnsupportedOperationException("${request.format} 출력은 아직 구현되지 않았습니다 (JPEG만 지원)"))
+        if (request.format != selectedStillFormat) {
+            return Result.failure(IllegalStateException("요청 포맷(${request.format})과 선택된 촬영 포맷(${selectedStillFormat})이 달라."))
         }
         val characteristics = characteristics ?: return Result.failure(IllegalStateException("카메라 특성 없음"))
+        if (request.format == StillFormat.JPEG_R) {
+            return Result.failure(UnsupportedOperationException("Ultra HDR JPEG_R 저장은 아직 지원하지 않아."))
+        }
+        if (request.format == StillFormat.HEIF) {
+            if (caps.heifSizes.isEmpty()) {
+                return Result.failure(UnsupportedOperationException("이 카메라가 HEIC 출력 스트림을 광고하지 않아."))
+            }
+            if (request.includeRaw) {
+                return Result.failure(UnsupportedOperationException("HEIF와 RAW 동시 촬영은 아직 지원하지 않아. JPEG로 바꿔줘."))
+            }
+            if (maximumResolutionPhotoSelected) {
+                return Result.failure(UnsupportedOperationException("최대 해상도 픽셀 모드는 JPEG 전용이야."))
+            }
+        }
         if (maximumResolutionPhotoSelected) {
             return captureMaximumResolutionStill(sink, request, caps, characteristics)
         }
@@ -1251,11 +1265,14 @@ class CameraController(context: Context) {
             ?: return Result.failure(IllegalStateException("카메라 세션 재구성 대기 시간 초과 · 프리뷰 상태를 확인해 주세요"))
         val startAt = System.currentTimeMillis()
 
+        val heifCapture = request.format == StillFormat.HEIF
+        val imageMime = if (heifCapture) "image/heic" else "image/jpeg"
+        val imageExtension = if (heifCapture) "heic" else "jpg"
         val imageTarget = runCatching {
-            sink.createImageTarget("image/jpeg", ORIGINAL_IMAGE_DIR, "jpg")
+            sink.createImageTarget(imageMime, ORIGINAL_IMAGE_DIR, imageExtension)
         }.getOrElse { return Result.failure(it) }
 
-        val rawTarget = if (request.includeRaw && caps.rawSupported && rawReader != null) {
+        val rawTarget = if (!heifCapture && request.includeRaw && caps.rawSupported && rawReader != null) {
             runCatching { sink.createImageTarget("image/x-adobe-dng", ORIGINAL_IMAGE_DIR, "dng") }.getOrNull()
         } else {
             null
@@ -1270,7 +1287,9 @@ class CameraController(context: Context) {
         // unnecessary bitmap rotation/re-encode.
         val actualJpegSize = jpegReader?.let { SizeInfo(it.width, it.height) }
             ?: SizeInfo(stillSize.width, stillSize.height)
-        val actualCrop = RatioSizing.centeredCrop(actualJpegSize, stillAspect.ratio)
+        // HEIC outputs are selected from matching-aspect advertised streams. Keep their encoded
+        // bytes intact; the JPEG bitmap renderer cannot preserve HEIF and would silently transcode.
+        val actualCrop = if (heifCapture) null else RatioSizing.centeredCrop(actualJpegSize, stillAspect.ratio)
         val jpegOrientation = PreviewTransform.jpegOrientation(
             caps.sensorOrientation,
             currentDisplayRotationDegrees(),
@@ -1282,7 +1301,8 @@ class CameraController(context: Context) {
             deferred = deferred,
             crop = actualCrop,
             orientationDegrees = jpegOrientation,
-            horizonRollDegrees = normalizeRoll(horizonRollDegrees),
+            horizonRollDegrees = if (heifCapture) 0f else normalizeRoll(horizonRollDegrees),
+            format = request.format,
         )
 
         try {
@@ -1346,7 +1366,7 @@ class CameraController(context: Context) {
                     iso = info.iso,
                     exposureTimeNs = info.exposureTimeNs,
                     processingMillis = System.currentTimeMillis() - startAt,
-                    format = "JPEG",
+                    format = request.format.name,
                     lens = caps.lensType,
                     facing = caps.facing,
                     capturedFrames = if (rawTarget != null) 2 else 1,
