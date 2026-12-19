@@ -152,7 +152,11 @@ class PhotoEnhancer(
         backend: AccelerationBackend = AccelerationBackend.CPU_XNNPACK,
     ): Bitmap? {
         val manifest = models.modelFor(ModelTask.OBJECT_REMOVAL) ?: return null
-        if (manifest.inputShapes.size != 2 || manifest.outputShape.getOrNull(3)?.let { it >= 3 } != true) {
+        if (manifest.inputShapes.size != 2 ||
+            manifest.inputShapes[0].getOrNull(3) != 3 ||
+            manifest.inputShapes[1].getOrNull(3) != 1 ||
+            manifest.outputShape.getOrNull(3)?.let { it >= 3 } != true
+        ) {
             AiproLog.w(TAG, "object-removal model needs image+mask input tensors")
             return null
         }
