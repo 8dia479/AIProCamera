@@ -166,6 +166,7 @@ class PhotoEnhancer(
         backend: AccelerationBackend = AccelerationBackend.CPU_XNNPACK,
         tileSize: Int = 768,
         overlap: Int = 64,
+        requestedUpscaleFactor: Int = 1,
         onProgress: (Float) -> Unit = {},
     ): EnhancementResult? {
         val startedAt = System.currentTimeMillis()
@@ -248,8 +249,8 @@ class PhotoEnhancer(
             val first = template ?: error("처리된 이미지 타일이 없습니다")
             val steps = first.steps.toMutableList().apply {
                 add("tiled(full-resolution ${width}x${height}, ${totalTiles} tiles, overlap=${pad}px)")
-                if (tileSteps.any { it.startsWith("upscale(skipped") }) {
-                    add("upscale(skipped: tiled mode preserves the original full-resolution raster)")
+                if (requestedUpscaleFactor > 1) {
+                    add("upscale(skipped: tiled full-resolution mode preserves the original raster; SR is disabled above 12 MP)")
                 }
             }
             AiproLog.i(
