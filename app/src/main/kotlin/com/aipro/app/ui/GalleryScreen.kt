@@ -3,7 +3,6 @@ package com.aipro.app.ui
 import android.net.Uri
 import android.util.Size
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,6 +49,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -611,24 +611,28 @@ private fun GalleryDetail(
     val context = LocalContext.current
     Box(modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
         if (item.type == GalleryMediaType.PHOTO) {
+            val previewBitmap by produceState<android.graphics.Bitmap?>(null, item.uri) {
+                // Never decode the full-resolution original into the editor view. Flip 6 50 MP
+                // images can exceed the app's practical bitmap memory budget when opened directly.
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.loadThumbnail(
+                            Uri.parse(item.uri),
+                            Size(2048, 2048),
+                            null,
+                        )
+                    }.getOrNull()
+                }
+            }
             Box(Modifier.fillMaxSize()) {
-                AndroidView(
-                    factory = {
-                        ImageView(it).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            setImageURI(Uri.parse(item.uri))
-                        }
-                    },
-                    update = { view -> if (view.tag != item.uri) {
-                        view.setImageURI(Uri.parse(item.uri))
-                        view.tag = item.uri
-                    } },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                previewBitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = item.displayName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 if (maskMode) {
                     var activeStroke by remember(item.uri) { mutableStateOf<EraseMaskStroke?>(null) }
                     Canvas(
