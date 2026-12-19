@@ -39,6 +39,12 @@ class HorizonLockController(context: Context) : SensorEventListener {
     @Volatile private var sensorHandler: Handler? = null
     private var lastPublishedTimestampNanos = 0L
 
+    // Time-based smoothing/prediction for the fused rotation-vector angle.
+    private var vectorLastTimestampNanos = 0L
+    private var vectorFilteredRoll = 0f
+    private var vectorRollRate = 0f
+    private var vectorInitialized = false
+
     /** Receives every fused sensor sample for timestamp-accurate video stabilization. */
     @Volatile
     var onSample: ((timestampNanos: Long, rollDegrees: Float) -> Unit)? = null
@@ -85,6 +91,7 @@ class HorizonLockController(context: Context) : SensorEventListener {
         sensorHandler = handler
         synchronized(filterLock) { filter.reset() }
         lastPublishedTimestampNanos = 0L
+        resetVectorFilter()
 
         // Request the fastest sensor cadence with zero batching latency; if the HAL rejects it, fall back
         // to the previous gyro + accelerometer estimator.
@@ -130,6 +137,7 @@ class HorizonLockController(context: Context) : SensorEventListener {
         synchronized(filterLock) { filter.reset() }
         _rollDegrees.value = 0f
         lastPublishedTimestampNanos = 0L
+        resetVectorFilter()
 
         sensorHandler?.removeCallbacksAndMessages(null)
         sensorHandler = null
@@ -171,7 +179,7 @@ class HorizonLockController(context: Context) : SensorEventListener {
                 _rollDegrees.value
             } else {
                 val raw = Math.toDegrees(atan2(gx.toDouble(), gy.toDouble())).toFloat()
-                ((raw + 180f) % 360f + 360f) % 360f - 180f
+                smoothVectorRoll(raw, event.timestamp)
             }
         } else {
             synchronized(filterLock) {
@@ -194,6 +202,39 @@ class HorizonLockController(context: Context) : SensorEventListener {
             _rollDegrees.value = roll
             lastPublishedTimestampNanos = event.timestamp
         }
+    }
+
+    private fun smoothVectorRoll(rawDegrees: Float, timestampNanos: Long): Float {
+        if (!vectorInitialized || vectorLastTimestampNanos <= 0L || timestampNanos <= vectorLastTimestampNanos) {
+            vectorInitialized = true
+            vectorLastTimestampNanos = timestampNanos
+            vectorFilteredRoll = rawDegrees
+            vectorRollRate = 0f
+            return normalizeDegrees(rawDegrees)
+        }
+        val dt = ((timestampNanos - vectorLastTimestampNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+        vectorLastTimestampNanos = timestampNanos
+        val delta = normalizeDegrees(rawDegrees - vectorFilteredRoll)
+        val measuredRate = (delta / dt).coerceIn(-360f, 360f)
+        val velocityAlpha = 1f - kotlin.math.exp((-dt / 0.035f).toDouble()).toFloat()
+        val positionAlpha = 1f - kotlin.math.exp((-dt / 0.018f).toDouble()).toFloat()
+        vectorRollRate += (measuredRate - vectorRollRate) * velocityAlpha
+        vectorFilteredRoll += delta * positionAlpha
+        return normalizeDegrees(vectorFilteredRoll + vectorRollRate * 0.018f)
+    }
+
+    private fun resetVectorFilter() {
+        vectorLastTimestampNanos = 0L
+        vectorFilteredRoll = 0f
+        vectorRollRate = 0f
+        vectorInitialized = false
+    }
+
+    private fun normalizeDegrees(value: Float): Float {
+        var angle = value % 360f
+        if (angle > 180f) angle -= 360f
+        if (angle < -180f) angle += 360f
+        return angle
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
