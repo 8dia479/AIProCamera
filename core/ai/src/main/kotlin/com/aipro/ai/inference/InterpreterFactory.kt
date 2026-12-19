@@ -17,6 +17,7 @@ import java.nio.ByteOrder
 class LiteRtInterpreter internal constructor(
     private val interpreter: Interpreter,
     val inputShape: List<Int>,
+    val inputShapes: List<List<Int>>,
     val outputShape: List<Int>,
     val inputDataType: String,
     private val inputIsQuantized: Boolean,
@@ -141,6 +142,9 @@ object InterpreterFactory {
         return LiteRtInterpreter(
             interpreter = interpreter,
             inputShape = inputTensor.shape().toList(),
+            inputShapes = (0 until interpreter.inputTensorCount).map { index ->
+                interpreter.getInputTensor(index).shape().toList()
+            },
             outputShape = outputTensor.shape().toList(),
             inputDataType = inputTensor.dataType().toString(),
             inputIsQuantized = inputTensor.dataType() == org.tensorflow.lite.DataType.UINT8 ||
