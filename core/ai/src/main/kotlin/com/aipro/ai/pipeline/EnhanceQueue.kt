@@ -219,37 +219,68 @@ class EnhanceQueue(
         _state.update { it.copy(currentId = record.id, running = true, progress = 0.1f, message = null) }
         updateStatus(record, ProcessingStatus.PROCESSING)
         val started = System.currentTimeMillis()
+        var inputBitmap: Bitmap? = null
+        var enhancement: EnhancementResult? = null
         try {
-            val bitmap = withContext(Dispatchers.IO) {
-                source.loadBitmap(record.originalUri, maxDimension)
-            } ?: error("원본 이미지를 읽을 수 없습니다")
-            _state.update { it.copy(progress = 0.35f) }
             val purpose = runCatching { ShootingPurpose.valueOf(record.shootingPurpose) }
                 .getOrDefault(ShootingPurpose.AUTO)
-            val result = withContext(Dispatchers.Default) {
-                enhancer.enhance(
-                    source = bitmap,
-                    purpose = purpose,
-                    nightEnabled = record.nightMode,
-                    maxUpscale = if (level == PerformanceGovernor.Level.REDUCED) 1 else upscaleFactor,
-                    threads = governor.recommendedThreads(),
-                    backend = accelerationBackend,
-                )
-            } ?: error("처리 파이프라인이 결과를 만들지 못했습니다")
-            _state.update { it.copy(progress = 0.8f) }
-
-            // saveEnhanced reads this bitmap; recycle only after the write completes.
-            val enhancedUri = try {
-                destination.saveEnhanced(bitmap, record, result)
-            } finally {
-                bitmap.recycle()
+            val requestedTiled = record.width.toLong() * record.height > maxDimension.toLong() * maxDimension
+            if (requestedTiled) {
+                val regionSource = source as? RegionCaptureSource
+                    ?: error("원본 해상도 타일 디코더가 없어. 안전을 위해 4096px 축소 보정으로 대체하지 않았어.")
+                val reader = withContext(Dispatchers.IO) {
+                    regionSource.openRegionReader(record.originalUri)
+                } ?: error("원본 JPEG의 영역 디코더를 열 수 없어. 원본은 보존했고 자동 보정은 실행하지 않았어.")
+                try {
+                    _state.update {
+                        it.copy(progress = 0.25f, message = "최대 해상도 타일 처리 준비 · ${reader.width}×${reader.height}")
+                    }
+                    enhancement = withContext(Dispatchers.Default) {
+                        enhancer.enhanceTiled(
+                            reader = reader,
+                            purpose = purpose,
+                            nightEnabled = record.nightMode,
+                            threads = governor.recommendedThreads(),
+                            backend = accelerationBackend,
+                            onProgress = { fraction ->
+                                _state.update {
+                                    it.copy(
+                                        progress = 0.25f + fraction.coerceIn(0f, 1f) * 0.55f,
+                                        message = "전체 해상도 AI 타일 보정 · ${(fraction * 100).toInt()}%",
+                                    )
+                                }
+                            },
+                        )
+                    }
+                } finally {
+                    reader.close()
+                }
+            } else {
+                inputBitmap = withContext(Dispatchers.IO) {
+                    source.loadBitmap(record.originalUri, maxDimension)
+                } ?: error("원본 이미지를 읽을 수 없습니다")
+                _state.update { it.copy(progress = 0.35f) }
+                enhancement = withContext(Dispatchers.Default) {
+                    enhancer.enhance(
+                        source = inputBitmap!!,
+                        purpose = purpose,
+                        nightEnabled = record.nightMode,
+                        maxUpscale = if (level == PerformanceGovernor.Level.REDUCED) 1 else upscaleFactor,
+                        threads = governor.recommendedThreads(),
+                        backend = accelerationBackend,
+                    )
+                }
             }
-            if (enhancedUri == null) error("보정본 저장에 실패했습니다")
+            val completed = enhancement ?: error("처리 파이프라인이 결과를 만들지 못했습니다")
+            _state.update { it.copy(progress = 0.85f) }
+
+            val enhancedUri = destination.saveEnhanced(completed.bitmap, record, completed)
+                ?: error("보정본 저장에 실패했습니다")
             val updated = record.copy(
                 enhancedUri = enhancedUri,
                 processingStatus = ProcessingStatus.ENHANCED.name,
                 processingError = null,
-                modelVersion = if (result.modelIds.isEmpty()) "classical" else result.modelIds.joinToString(","),
+                modelVersion = if (completed.modelIds.isEmpty()) "classical" else completed.modelIds.joinToString(","),
             )
             store.save(updated)
             mutex.withLock { jobs.remove(record.id) }
@@ -257,10 +288,11 @@ class EnhanceQueue(
                 it.copy(
                     progress = 1f,
                     currentId = null,
-                    message = "보정 완료 (${System.currentTimeMillis() - started}ms) · ${result.steps.firstOrNull() ?: ""}",
+                    message = "보정 완료 · ${completed.width}×${completed.height} · " +
+                        "${System.currentTimeMillis() - started}ms · ${completed.steps.firstOrNull() ?: ""}",
                 )
             }
-            AiproLog.i("Queue", "job ${record.id} enhanced :: ${result.steps.joinToString()}")
+            AiproLog.i("Queue", "job ${record.id} enhanced :: ${completed.steps.joinToString()}")
         } catch (t: Throwable) {
             AiproLog.e("Queue", "job ${record.id} failed", t)
             val failed = record.copy(
@@ -270,6 +302,11 @@ class EnhanceQueue(
             runCatching { store.save(failed) }
             mutex.withLock { jobs[record.id] = failed }
             _state.update { it.copy(currentId = null, progress = 0f, message = "보정 실패: ${t.message}") }
+        } finally {
+            enhancement?.bitmap?.let { bitmap -> runCatching { bitmap.recycle() } }
+            inputBitmap?.let { input ->
+                if (input !== enhancement?.bitmap) runCatching { input.recycle() }
+            }
         }
         publish()
     }
