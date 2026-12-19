@@ -60,7 +60,19 @@ class PhotoEnhancer(
             steps += "denoise(skipped)"
         }
 
-        // 2) Portrait treatment --------------------------------------------------
+        // 2) Learned deblur (only when a compatible local model is installed) -----
+        val deblurModel = models.modelFor(ModelTask.DEBLUR)
+        val deblurResult = deblurModel?.let { runModel(ModelTask.DEBLUR, current, threads, backend) }
+        if (deblurResult != null) {
+            current.recycle()
+            current = deblurResult
+            usedModels += deblurModel!!.id
+            steps += "deblur(model:${deblurModel.displayName})"
+        } else {
+            steps += "deblur(skipped: 로컬 DEBLUR 모델 미설치)"
+        }
+
+        // 3) Portrait treatment --------------------------------------------------
         if (plan.portraitSmoothing > 0f) {
             val portraitModel = models.modelFor(ModelTask.PORTRAIT)
             val portraitResult = portraitModel?.let { runModel(ModelTask.PORTRAIT, current, threads, backend) }
@@ -74,7 +86,7 @@ class PhotoEnhancer(
             }
         }
 
-        // 3) Optional upscaling --------------------------------------------------
+        // 4) Optional upscaling --------------------------------------------------
         if (plan.upscaleFactor > 1) {
             val srModel = models.modelFor(ModelTask.SUPER_RESOLUTION)
             val srResult = srModel?.let { runModel(ModelTask.SUPER_RESOLUTION, current, threads, backend) }
@@ -95,7 +107,7 @@ class PhotoEnhancer(
             }
         }
 
-        // 4) Tone curve + colour -------------------------------------------------
+        // 5) Tone curve + colour -------------------------------------------------
         val lut = NativeImageOps.purposeLut(plan.purpose.ordinal, plan.contrastBoost)
         val toneApplied = NativeImageOps.applyToneAndColor(
             current,
@@ -109,7 +121,7 @@ class PhotoEnhancer(
             "tone(skipped)"
         }
 
-        // 5) Detail recovery -----------------------------------------------------
+        // 6) Detail recovery -----------------------------------------------------
         if (NativeImageOps.sharpen(current, plan.sharpenAmount)) {
             steps += "detail(unsharp ${plan.sharpenAmount})"
         }
