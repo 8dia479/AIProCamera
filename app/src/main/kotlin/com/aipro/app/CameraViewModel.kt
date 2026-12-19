@@ -661,7 +661,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 videoFlatLogEnabled = controller.isVideoFlatLogEnabled(),
                 videoHdr10PlusEnabled = controller.isVideoHdr10PlusEnabled(),
-                message = if (enabled) "Flat/LOG 스타일 켜짐 · 제조사 네이티브 LOG가 아닌 톤맵 커브" else "Flat/LOG 스타일 꺼짐",
+                message = if (enabled) "Flat 톤 켜짐 · Samsung Log 네이티브 녹화가 아닌 커스텀 톤맵" else "Flat 톤 꺼짐",
             )
         }
     }
