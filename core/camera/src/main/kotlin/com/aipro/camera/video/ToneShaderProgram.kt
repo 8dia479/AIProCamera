@@ -1,7 +1,9 @@
 package com.aipro.camera.video
 
+import android.graphics.Bitmap
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import com.aipro.common.AiproLog
 import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
@@ -50,6 +52,8 @@ class ToneShaderProgram {
     private var shadowsLocation = 0
     private var highlightsLocation = 0
     private var gammaLocation = 0
+    private var bitmapTextureLocation = 0
+    private var useBitmapLocation = 0
     private var aPosition = 0
     private var aTexCoord = 0
 
@@ -96,10 +100,12 @@ class ToneShaderProgram {
         shadowsLocation = GLES20.glGetUniformLocation(program, "uShadows")
         highlightsLocation = GLES20.glGetUniformLocation(program, "uHighlights")
         gammaLocation = GLES20.glGetUniformLocation(program, "uGamma")
+        bitmapTextureLocation = GLES20.glGetUniformLocation(program, "uBitmapTexture")
+        useBitmapLocation = GLES20.glGetUniformLocation(program, "uUseBitmap")
         return true
     }
 
-    /** Draws one frame. [texMatrix] comes from SurfaceTexture.getTransformMatrix. */
+    /** Draws an external decoder/camera texture. [texMatrix] comes from SurfaceTexture. */
     fun draw(
         textureId: Int,
         texMatrix: FloatArray,
@@ -110,11 +116,88 @@ class ToneShaderProgram {
         texelHeight: Float = 0f,
         aspect: Float = 1f,
     ) {
+        drawInternal(
+            textureId = textureId,
+            externalTexture = true,
+            texMatrix = texMatrix,
+            tone = tone,
+            rollRadians = rollRadians,
+            zoom = zoom,
+            texelWidth = texelWidth,
+            texelHeight = texelHeight,
+            aspect = aspect,
+        )
+    }
+
+    /** Draws a model-generated bitmap into the same fixed-size encoder surface. */
+    fun drawBitmap(
+        bitmap: Bitmap,
+        tone: VideoTone,
+        rollRadians: Float = 0f,
+        zoom: Float = 1f,
+        texelWidth: Float = 0f,
+        texelHeight: Float = 0f,
+        aspect: Float = 1f,
+    ): Boolean {
+        if (program == 0 || bitmap.isRecycled) return false
+        val texture = IntArray(1)
+        GLES20.glGenTextures(1, texture, 0)
+        val textureId = texture[0]
+        if (textureId == 0) return false
+        return try {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            drawInternal(
+                textureId = textureId,
+                externalTexture = false,
+                texMatrix = IDENTITY_MATRIX,
+                tone = tone,
+                rollRadians = rollRadians,
+                zoom = zoom,
+                texelWidth = texelWidth,
+                texelHeight = texelHeight,
+                aspect = aspect,
+            )
+            GLES20.glGetError() == GLES20.GL_NO_ERROR
+        } finally {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            GLES20.glDeleteTextures(1, texture, 0)
+        }
+    }
+
+    private fun drawInternal(
+        textureId: Int,
+        externalTexture: Boolean,
+        texMatrix: FloatArray,
+        tone: VideoTone,
+        rollRadians: Float,
+        zoom: Float,
+        texelWidth: Float,
+        texelHeight: Float,
+        aspect: Float,
+    ) {
         if (program == 0) return
         GLES20.glUseProgram(program)
-
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES20.glBindTexture(
+            if (externalTexture) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D,
+            if (externalTexture) textureId else 0,
+        )
+        GLES20.glUniform1i(texMatrixLocation, 0)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+        GLES20.glUniform1i(bitmapTextureLocation, 1)
+        GLES20.glUniform1f(useBitmapLocation, if (externalTexture) 0f else 1f)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(
+            if (externalTexture) GLES20.GL_TEXTURE_2D else GLES20.GL_TEXTURE_2D,
+            if (externalTexture) 0 else textureId,
+        )
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniformMatrix4fv(texMatrixLocation, 1, false, texMatrix, 0)
         GLES20.glUniform1f(rollLocation, rollRadians)
         GLES20.glUniform1f(zoomLocation, zoom.coerceIn(1f, 2.5f))
@@ -141,11 +224,17 @@ class ToneShaderProgram {
         vertexBuffer.position(2)
         GLES20.glEnableVertexAttribArray(aTexCoord)
         GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
-
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(aPosition)
         GLES20.glDisableVertexAttribArray(aTexCoord)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(
+            if (externalTexture) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D,
+            0,
+        )
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     fun release() {
@@ -173,6 +262,12 @@ class ToneShaderProgram {
         const val TAG = "ToneShader"
 
         /** x,y, u,v for two triangles covering the viewport (triangle strip). */
+        val IDENTITY_MATRIX = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f,
+        )
         val FULL_RECT_COORDS = floatArrayOf(
             -1f, -1f, 0f, 0f,
             1f, -1f, 1f, 0f,
@@ -204,6 +299,8 @@ class ToneShaderProgram {
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
             uniform samplerExternalOES uTexture;
+            uniform sampler2D uBitmapTexture;
+            uniform float uUseBitmap;
             uniform vec2 uStretch;
             uniform float uContrast;
             uniform float uSaturation;
@@ -217,7 +314,11 @@ class ToneShaderProgram {
             uniform float uGamma;
             varying vec2 vTexCoord;
 
-            vec3 rgbAt(vec2 uv) { return texture2D(uTexture, uv).rgb; }
+            vec3 rgbAt(vec2 uv) {
+                return uUseBitmap > 0.5
+                    ? texture2D(uBitmapTexture, uv).rgb
+                    : texture2D(uTexture, uv).rgb;
+            }
 
             void main() {
                 vec3 c = rgbAt(vTexCoord);
