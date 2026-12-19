@@ -1516,7 +1516,9 @@ class CameraController(context: Context) {
         ) {
             pendingStill?.deferred?.complete(Result.failure(IllegalStateException("촬영 요청 실패 (reason=${failure.reason})")))
             pendingStill = null
-            _state.value = EngineState.Previewing(cameraId ?: "")
+            if (!maximumResolutionPhotoSelected) {
+                _state.value = EngineState.Previewing(cameraId ?: "")
+            }
         }
     }
 
@@ -1639,7 +1641,11 @@ class CameraController(context: Context) {
         }
         image.close()
         if (pendingStill === pending) pendingStill = null
-        if (_stateIsCapturing()) _state.value = EngineState.Previewing(cameraId ?: "")
+        // In maximum-resolution mode the JPEG-only session is still active. The suspend
+        // capture helper restores the preview session and publishes Previewing afterwards.
+        if (_stateIsCapturing() && !maximumResolutionPhotoSelected) {
+            _state.value = EngineState.Previewing(cameraId ?: "")
+        }
     }
 
     private fun onRawImageAvailable() {
