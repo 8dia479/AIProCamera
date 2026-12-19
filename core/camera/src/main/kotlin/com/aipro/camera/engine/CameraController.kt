@@ -143,7 +143,7 @@ class CameraController(context: Context) {
     }
 
     /** Extra zoom that action mode adds so the stabiliser has room to move the crop window. */
-    private fun actionCropZoom(): Float = if (actionMode) 1.15f else 1f
+    private fun actionCropZoom(): Float = if (actionMode) 1.25f else 1f
 
     /**
      * Live roll reported by the horizon lock, in degrees. Read when a still is written so the saved
@@ -155,6 +155,13 @@ class CameraController(context: Context) {
 
     fun setHorizonRoll(degrees: Float) {
         horizonRollDegrees = degrees
+    }
+
+    @Volatile
+    private var horizonLockEnabled: Boolean = false
+
+    fun setHorizonLockEnabled(enabled: Boolean) {
+        horizonLockEnabled = enabled
     }
 
     /** Capture flash mode; only meaningful when the camera reports a flash unit. */
@@ -289,8 +296,10 @@ class CameraController(context: Context) {
         }
 
         updateGeometry(caps)
-        if (device != null && (surfaceChanged || streamChanged)) {
-            handler.post { recreateSession() }
+        if (device != null && (surfaceChanged || streamChanged || session == null)) {
+            handler.post {
+                if (session == null) createSessionIfReady() else recreateSession()
+            }
         }
     }
 
@@ -314,8 +323,10 @@ class CameraController(context: Context) {
         }
         previewTexture = null
         updateGeometry(caps)
-        if (device != null && (surfaceChanged || streamChanged)) {
-            handler.post { recreateSession() }
+        if (device != null && (surfaceChanged || streamChanged || session == null)) {
+            handler.post {
+                if (session == null) createSessionIfReady() else recreateSession()
+            }
         }
     }
 
@@ -393,7 +404,7 @@ class CameraController(context: Context) {
     // ------------------------------------------------------------- open / close
 
     suspend fun openCamera(id: String) = cameraOpenMutex.withLock {
-        if (cameraId == id && device != null) return@withLock
+        if (cameraId == id && device != null && session != null && previewSurface != null) return@withLock
         closeSession()
         closeDevice()
         val caps = capabilities(id) ?: run {
@@ -726,8 +737,24 @@ class CameraController(context: Context) {
 
         override fun onConfigureFailed(failed: CameraCaptureSession) {
             if (generation != sessionGeneration) return
+            session = null
             _state.value = EngineState.Error("캡처 세션 구성에 실패했습니다")
             AiproLog.e(TAG, "session configure failed gen=$generation")
+        }
+
+        override fun onClosed(closedSession: CameraCaptureSession) {
+            // Another camera app can take the camera while this Activity is backgrounded.
+            if (session === closedSession) {
+                session = null
+                repeatingRequest = null
+                if (!closing.get() && device != null && previewSurface != null && _state.value !is EngineState.Recording) {
+                    handler.post {
+                        if (session == null && device != null && previewSurface != null && !closing.get()) {
+                            createSessionIfReady()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -796,6 +823,24 @@ class CameraController(context: Context) {
                 active.top + window.top + window.height,
             ),
         )
+    }
+
+    /** Fast shutter + high gain reduce rotational blur in horizon-lock stills. */
+    private fun applyHorizonFreezeExposure(
+        builder: CaptureRequest.Builder,
+        characteristics: CameraCharacteristics,
+    ) {
+        val isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val exposureRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        if (isoRange == null || exposureRange == null) return
+        val targetIso = 3200.coerceIn(isoRange.lower, isoRange.upper)
+        val targetExposureNs = 1_000_000L.coerceIn(exposureRange.lower, exposureRange.upper)
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+        builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+        builder.set(CaptureRequest.SENSOR_SENSITIVITY, targetIso)
+        builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, targetExposureNs)
+        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, (targetExposureNs * 1.2).toLong().coerceAtLeast(targetExposureNs))
+        AiproLog.i(TAG, "horizon freeze exposure ISO=$targetIso shutter=1/1000s (sensor range clamped)")
     }
 
     private fun applyVideoStabilization(builder: CaptureRequest.Builder, characteristics: CameraCharacteristics) {
@@ -943,6 +988,9 @@ class CameraController(context: Context) {
             jpegReader?.let { builder.addTarget(it.surface) }
             if (rawTarget != null) rawReader?.let { builder.addTarget(it.surface) }
             CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
+            if (horizonLockEnabled && manual.iso == null && manual.exposureTimeNs == null) {
+                applyHorizonFreezeExposure(builder, characteristics)
+            }
             builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
             builder.set(CaptureRequest.CONTROL_AF_MODE, afModeForCapture(characteristics))
             session.capture(builder.build(), stillCallback, handler)
