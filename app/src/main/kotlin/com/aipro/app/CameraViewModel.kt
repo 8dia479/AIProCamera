@@ -410,8 +410,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
      * original no matter what happens here; a GL failure falls back to the plain preview.
      */
     fun toggleRealtimeProcessing() {
-        if (_ui.value.recordingStartedAt != null) {
-            _ui.update { it.copy(message = "녹화 중에는 프리뷰 처리 경로를 바꿀 수 없어.") }
+        if (_ui.value.recordingStartedAt != null ||
+            _ui.value.engineState is EngineState.Capturing ||
+            _ui.value.engineState is EngineState.Opening
+        ) {
+            _ui.update { it.copy(message = "촬영/녹화 중에는 프리뷰 처리 경로를 바꿀 수 없어.") }
             return
         }
         val enable = !_ui.value.realtimeProcessing
@@ -432,8 +435,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Preview-only red edge overlay. Recording and saved frames are never modified. */
     fun toggleFocusPeaking() {
-        if (_ui.value.recordingStartedAt != null) {
-            _ui.update { it.copy(message = "녹화 중에는 초점 피킹을 켜거나 끌 수 없어.") }
+        if (_ui.value.recordingStartedAt != null ||
+            _ui.value.engineState is EngineState.Capturing ||
+            _ui.value.engineState is EngineState.Opening
+        ) {
+            _ui.update { it.copy(message = "촬영/녹화 중에는 초점 피킹을 켜거나 끌 수 없어.") }
             return
         }
         val enable = !_ui.value.focusPeaking
