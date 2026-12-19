@@ -26,6 +26,7 @@ import com.aipro.camera.video.VideoPostProcessor
 import com.aipro.camera.video.VideoTone
 import com.aipro.camera.video.CubeLutParser
 import com.aipro.camera.stabilizer.HorizonLockController
+import com.aipro.camera.stabilizer.HorizonFusion
 import com.aipro.app.video.VideoEnhanceScheduler
 import android.view.Surface
 import com.aipro.camera.manual.FlashMode
@@ -176,6 +177,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val sceneAnalyzer = SceneAnalyzer(modelManager)
     private val horizonModelAnalyzer = HorizonModelAnalyzer(modelManager)
     private val horizonAiBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var latestAiHorizonEstimate: HorizonFusion.VisionEstimate? = null
     private val enhancer = PhotoEnhancer(modelManager, sceneAnalyzer)
     private val captureSource = MediaStoreCaptureSource(app)
     private val enhancedDestination = MediaStoreEnhancedDestination(sink, app)
@@ -285,6 +287,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             bytes, width, height, rowStride, pixelStride, timestamp,
                         )
                         if (estimate != null) {
+                            latestAiHorizonEstimate = HorizonFusion.VisionEstimate(
+                                angleDegrees = estimate.angleDegrees,
+                                confidence = estimate.confidence,
+                                timestampNanos = estimate.timestampNanos,
+                            )
                             _ui.update {
                                 it.copy(
                                     horizonAiAngleDegrees = estimate.angleDegrees.takeIf { estimate.isUsable },
@@ -305,11 +312,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         horizonController.onSample = { timestampNanos, roll ->
             // Update the still-capture angle directly on the sensor thread; waiting for the
             // conflated StateFlow/UI collector can leave a stale angle during a fast turn.
-            controller.setHorizonRoll(if (_ui.value.horizonLock && horizonController.isSupported) roll else 0f)
+            val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
+            val fusedRoll = if (lockEnabled) fusedHorizonRoll(roll, timestampNanos) else 0f
+            controller.setHorizonRoll(fusedRoll)
             val startedAt = recordingSensorStartNanos
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
-                val recordedRoll = if (_ui.value.horizonLock && horizonController.isSupported) roll else 0f
+                val recordedRoll = fusedRoll
                 synchronized(recordingHorizonSamples) {
                     if (timeUs > lastHorizonSampleUs) {
                         recordingHorizonSamples += HorizonSample(timeUs, recordedRoll)
@@ -326,7 +335,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 controller.setActionMotion(pitchDegrees, yawDegrees, timestampNanos)
             }
             controller.setHorizonRoll(
-                if (_ui.value.horizonLock && horizonController.isSupported) rollDegrees else 0f,
+                if (_ui.value.horizonLock && horizonController.isSupported) {
+                    fusedHorizonRoll(rollDegrees, timestampNanos)
+                } else 0f,
             )
         }
 
@@ -343,8 +354,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // during start/stop transitions). Never pass raw device roll into still capture
                 // unless the user explicitly enabled horizon lock.
                 val lockEnabled = _ui.value.horizonLock && horizonController.isSupported
-                controller.setHorizonRoll(if (lockEnabled) roll else 0f)
-
+                // The high-rate sensor callback above already forwards the fused value. Do not
+                // overwrite it here with the lower-rate, IMU-only StateFlow sample.
                 val now = System.nanoTime()
                 if (now - lastUiUpdateNanos > 200_000_000L) {
                     lastUiUpdateNanos = now
@@ -663,8 +674,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Live roll for the preview transform; collected off the recomposition path. */
     val horizonRollFlow: kotlinx.coroutines.flow.StateFlow<Float> get() = horizonController.rollDegrees
 
+    private fun fusedHorizonRoll(imuRollDegrees: Float, timestampNanos: Long): Float {
+        val camera = controller.activeCamera.value
+        val mirrored = camera?.capabilities?.facing == Facing.FRONT
+        return HorizonFusion.fuse(
+            imuRollDegrees = imuRollDegrees,
+            visual = controller.visualHorizon.value,
+            neural = latestAiHorizonEstimate,
+            timestampNanos = timestampNanos,
+            mirrored = mirrored,
+        )
+    }
+
     private fun currentHorizonRoll(): Float =
-        if (_ui.value.horizonLock && horizonController.isSupported) horizonController.rollDegrees.value else 0f
+        if (_ui.value.horizonLock && horizonController.isSupported) {
+            fusedHorizonRoll(horizonController.rollDegrees.value, System.nanoTime())
+        } else 0f
 
     fun refreshThermalState() {
         _ui.update { it.copy(thermalLabel = governor.thermalLabel(), thermalLevel = governor.level().name) }
