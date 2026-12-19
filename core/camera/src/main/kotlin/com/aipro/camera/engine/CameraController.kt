@@ -1197,12 +1197,15 @@ class CameraController(context: Context) {
     ): Result<CaptureOutcome> {
         val caps = cameraId?.let { capabilities(it) } ?: return Result.failure(IllegalStateException("카메라가 열려 있지 않습니다"))
         if (mode != CaptureMode.PHOTO) return Result.failure(IllegalStateException("사진 모드가 아닙니다"))
-        val session = awaitReadySession()
-            ?: return Result.failure(IllegalStateException("카메라 세션 재구성 대기 시간 초과 · 프리뷰 상태를 확인해 주세요"))
         if (request.format != StillFormat.JPEG) {
             return Result.failure(UnsupportedOperationException("${request.format} 출력은 아직 구현되지 않았습니다 (JPEG만 지원)"))
         }
         val characteristics = characteristics ?: return Result.failure(IllegalStateException("카메라 특성 없음"))
+        if (maximumResolutionPhotoSelected) {
+            return captureMaximumResolutionStill(sink, request, caps, characteristics)
+        }
+        val session = awaitReadySession()
+            ?: return Result.failure(IllegalStateException("카메라 세션 재구성 대기 시간 초과 · 프리뷰 상태를 확인해 주세요"))
         val startAt = System.currentTimeMillis()
 
         val imageTarget = runCatching {
@@ -1316,6 +1319,184 @@ class CameraController(context: Context) {
             }
             _state.value = EngineState.Previewing(cameraId ?: "")
             return Result.failure(t)
+        }
+    }
+
+    /**
+     * Camera2 maximum-resolution mode is configured as a dedicated JPEG-only session.
+     * The normal preview session is restored immediately after the still is written.
+     */
+    private suspend fun captureMaximumResolutionStill(
+        sink: MediaSink,
+        request: StillCaptureRequest,
+        caps: CameraCapabilities,
+        characteristics: CameraCharacteristics,
+    ): Result<CaptureOutcome> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return Result.failure(UnsupportedOperationException("최대 해상도 모드는 Android 12 이상이 필요합니다"))
+        }
+        if (request.includeRaw) {
+            return Result.failure(UnsupportedOperationException("최대 해상도 JPEG 촬영과 RAW 동시 저장은 아직 지원하지 않습니다"))
+        }
+        val selected = SizeInfo(stillSize.width, stillSize.height)
+        if (selected !in caps.maximumResolutionJpegSizes) {
+            return Result.failure(IllegalStateException("선택된 사진 크기가 최대 해상도 모드에서 지원되지 않습니다"))
+        }
+        val activeDevice = device ?: return Result.failure(IllegalStateException("카메라가 준비되지 않았습니다"))
+        val startAt = System.currentTimeMillis()
+        val imageTarget = runCatching {
+            sink.createImageTarget("image/jpeg", ORIGINAL_IMAGE_DIR, "jpg")
+        }.getOrElse { return Result.failure(it) }
+        val deferred = CompletableDeferred<Result<StillMeta>>()
+        val jpegOrientation = PreviewTransform.jpegOrientation(
+            caps.sensorOrientation,
+            currentDisplayRotationDegrees(),
+            caps.facing == Facing.FRONT,
+        )
+
+        _state.value = EngineState.Capturing(cameraId ?: "")
+        try {
+            // Release default-mode output streams first. A MAXIMUM_RESOLUTION JPEG surface is
+            // not a default-mode stream and must not be mixed into the preview session.
+            closeSession()
+            ensureReaders(caps, characteristics)
+            val reader = jpegReader
+                ?: throw IllegalStateException("최대 해상도 JPEG 리더를 만들 수 없습니다")
+            check(reader.width == selected.width && reader.height == selected.height) {
+                "최대 해상도 JPEG 리더 크기가 선택값과 다릅니다: ${reader.width}x${reader.height}"
+            }
+            drainPendingFrames(reader)
+            pendingStill = PendingStill(
+                target = imageTarget,
+                rawTarget = null,
+                deferred = deferred,
+                crop = null,
+                orientationDegrees = jpegOrientation,
+                // A full 50 MP re-encode for partial-degree leveling can exhaust the app heap.
+                // Preserve the sensor JPEG byte-for-byte in maximum-resolution mode.
+                horizonRollDegrees = 0f,
+            )
+
+            val output = android.hardware.camera2.params.OutputConfiguration(reader.surface).apply {
+                addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+            }
+            val maxSession = withTimeoutOrNull(8_000L) {
+                suspendCancellableCoroutine<CameraCaptureSession> { continuation ->
+                    val callback = object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(configured: CameraCaptureSession) {
+                            if (continuation.isActive) continuation.resume(configured)
+                            else runCatching { configured.close() }
+                        }
+
+                        override fun onConfigureFailed(failed: CameraCaptureSession) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(
+                                    IllegalStateException("최대 해상도 촬영 세션을 구성하지 못했습니다"),
+                                )
+                            }
+                        }
+                    }
+                    try {
+                        @Suppress("DEPRECATION")
+                        activeDevice.createCaptureSessionByOutputConfigurations(
+                            listOf(output),
+                            callback,
+                            handler,
+                        )
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    }
+                }
+            } ?: throw IllegalStateException("최대 해상도 촬영 세션 구성 시간 초과")
+
+            session = maxSession
+            sessionSurfaces.clear()
+            sessionSurfaces.add(reader.surface)
+
+            val builder = activeDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+            builder.addTarget(reader.surface)
+            CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
+            builder.set(
+                CaptureRequest.SENSOR_PIXEL_MODE,
+                CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION,
+            )
+            val oisModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (oisModes?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                } else {
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                },
+            )
+            builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
+            builder.set(CaptureRequest.CONTROL_AF_MODE, afModeForCapture(characteristics))
+            maxSession.capture(
+                builder.build(),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult,
+                    ) {
+                        lastResult = result
+                    }
+
+                    override fun onCaptureFailed(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        failure: android.hardware.camera2.CaptureFailure,
+                    ) {
+                        pendingStill?.deferred?.complete(
+                            Result.failure(IllegalStateException("최대 해상도 촬영 실패 (reason=${failure.reason})")),
+                        )
+                    }
+                },
+                handler,
+            )
+
+            val meta = withTimeoutOrNull(CAPTURE_TIMEOUT_MS) { deferred.await() }
+                ?: Result.failure(IllegalStateException("최대 해상도 사진 촬영 시간 초과"))
+            if (meta.isFailure) {
+                if (pendingStill?.deferred === deferred) pendingStill = null
+                runCatching { imageTarget.close() }
+                runCatching { sink.delete(imageTarget.uri) }
+                return Result.failure(
+                    meta.exceptionOrNull() ?: IllegalStateException("최대 해상도 사진 저장 실패"),
+                )
+            }
+            val info = meta.getOrThrow()
+            return Result.success(
+                CaptureOutcome(
+                    primaryUri = imageTarget.uri,
+                    primaryPath = imageTarget.relativePath,
+                    rawUri = null,
+                    width = info.width,
+                    height = info.height,
+                    iso = info.iso,
+                    exposureTimeNs = info.exposureTimeNs,
+                    processingMillis = System.currentTimeMillis() - startAt,
+                    format = "JPEG_MAXIMUM_RESOLUTION",
+                    lens = caps.lensType,
+                    facing = caps.facing,
+                    capturedFrames = 1,
+                ),
+            )
+        } catch (error: Throwable) {
+            pendingStill = null
+            runCatching { imageTarget.close() }
+            runCatching { sink.delete(imageTarget.uri) }
+            return Result.failure(error)
+        } finally {
+            pendingStill = null
+            closeSession()
+            sessionSurfaces.clear()
+            if (!closing.get() && device != null && previewSurface != null) {
+                _state.value = EngineState.Opening(cameraId ?: "")
+                createSessionIfReady()
+            } else if (!closing.get()) {
+                _state.value = EngineState.Idle
+            }
         }
     }
 
