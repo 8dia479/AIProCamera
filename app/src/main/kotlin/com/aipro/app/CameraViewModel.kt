@@ -82,6 +82,9 @@ data class GalleryItem(
     val width: Int,
     val height: Int,
     val relativePath: String,
+    val codec: String = "",
+    val dynamicRangeProfile: String = "SDR",
+    val flatLogStyle: Boolean = false,
 )
 
 data class CameraUiState(
@@ -689,6 +692,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 MediaStore.MediaColumns.WIDTH,
                 MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DESCRIPTION,
             )
             resolver.query(
                 collection,
@@ -703,8 +707,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
                 val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                val descriptionColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DESCRIPTION)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
+                    val description = if (descriptionColumn >= 0) cursor.getString(descriptionColumn).orEmpty() else ""
+                    val markers = description.split(';').mapNotNull { part ->
+                        val split = part.split('=', limit = 2)
+                        if (split.size == 2) split[0] to split[1] else null
+                    }.toMap()
                     result += GalleryItem(
                         uri = ContentUris.withAppendedId(collection, id).toString(),
                         type = type,
@@ -713,6 +723,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         width = cursor.getInt(widthColumn),
                         height = cursor.getInt(heightColumn),
                         relativePath = cursor.getString(pathColumn) ?: "",
+                        codec = markers["codec"].orEmpty(),
+                        dynamicRangeProfile = markers["dynamicRange"] ?: "SDR",
+                        flatLogStyle = markers["flatLogStyle"] == "true",
                     )
                 }
             }
@@ -983,6 +996,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         aiDeblur: Boolean = false,
         aiAutoTone: Boolean = false,
         photoPurpose: ShootingPurpose? = null,
+        isProGrade: Boolean = false,
     ) {
         when (item.type) {
             GalleryMediaType.PHOTO -> {
@@ -1013,6 +1027,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(message = "사진 보정 대기열에 추가됨 · 원본 보존") }
             }
             GalleryMediaType.VIDEO -> {
+                if (item.flatLogStyle && !isProGrade) {
+                    _ui.update { it.copy(message = "Flat/LOG 스타일 원본은 Pro 색상 보정만 허용돼. 원본은 그대로 보존돼.") }
+                    return
+                }
+                if (item.flatLogStyle && (slowMotionSpeed < 0.999f || aiUpscale2x || aiDeblur || aiAutoTone)) {
+                    _ui.update { it.copy(message = "Flat/LOG 스타일 영상은 Pro 색상 보정 이외의 SDR 변환 기능을 사용할 수 없어.") }
+                    return
+                }
                 if (slowMotionSpeed < 0.999f && !isFrameInterpolationReady()) {
                     _ui.update { it.copy(message = "AI 프레임 보간 모델이 없어. AI 처리 메뉴에서 FRAME_INTERPOLATION 2입력 모델을 설치해.") }
                     return
@@ -1400,9 +1422,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         val state = _ui.value
                         // The current GL post processor is SDR-only. Preserve HDR/Flat masters rather
                         // than silently converting them through an SDR shader and losing metadata.
-                        val preserveMaster = state.videoHdr10PlusEnabled ||
-                            state.videoFlatLogEnabled ||
-                            outcome.codec.contains("HDR", ignoreCase = true)
+                        sink.updateVideoMetadata(
+                            uri = outcome.uri,
+                            codec = outcome.codec,
+                            dynamicRangeProfile = outcome.dynamicRangeProfile,
+                            flatLogStyle = outcome.flatLogStyle,
+                        )
+                        val preserveMaster = outcome.dynamicRangeProfile != "SDR" ||
+                            outcome.flatLogStyle || outcome.codec.contains("HDR", ignoreCase = true)
                         val job = if (preserveMaster) null else videoScheduler.enqueue(
                             sourceUri = outcome.uri,
                             purpose = state.purpose.name,
