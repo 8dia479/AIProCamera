@@ -1613,7 +1613,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         )
         sink.writeSidecar(record)
         val maximumResolution = outcome.format == "JPEG_MAXIMUM_RESOLUTION"
-        if (_ui.value.aiAutoEnhance && !maximumResolution) {
+        if (_ui.value.aiAutoEnhance) {
+            // Maximum-resolution JPEGs are processed by the region/tile path; the original is never
+            // downscaled to the normal 4096 px decode limit. 2x SR is intentionally skipped there.
             enhanceQueue.enqueue(record)
         }
         _ui.update {
@@ -1623,7 +1625,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     (if (outcome.rawUri != null) " · RAW 함께 저장" else "") +
                     (if (maximumResolution) " · 최대 해상도 JPEG(프리뷰 복구 완료)" +
                         if (state.horizonLock) " · 최대 해상도에서는 수평 픽셀 보정 생략" else "" else "") +
-                    (if (maximumResolution && state.aiAutoEnhance) " · 최대 해상도 자동 AI 보정은 미지원" else ""),
+                    (if (maximumResolution && state.aiAutoEnhance) " · 전체 해상도 타일 AI 보정 대기(2x 초해상도 제외)" else ""),
             )
         }
     }
