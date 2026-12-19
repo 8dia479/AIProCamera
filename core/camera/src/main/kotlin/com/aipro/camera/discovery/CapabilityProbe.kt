@@ -92,6 +92,22 @@ object CapabilityProbe {
             }.getOrDefault(emptyList())
         } else emptyList()
 
+        // Samsung Log is exposed by Samsung's stock Camera app, but no stable public
+        // Camera2 request key is documented for third-party applications. Enumerate only keys
+        // actually advertised by this camera; do not guess vendor-tag names or values.
+        val samsungLogRequestKeys = runCatching {
+            characteristics.availableCaptureRequestKeys
+                .mapNotNull { key ->
+                    val name = key.name
+                    val lower = name.lowercase()
+                    if ((lower.contains("samsung") || lower.startsWith("com.samsung")) && lower.contains("log")) {
+                        "$name:${key.type.simpleName}"
+                    } else null
+                }
+                .distinct()
+                .sorted()
+        }.getOrDefault(emptyList())
+
         val stabilizationModes = characteristics.get(
             CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
         )?.toList() ?: emptyList()
@@ -141,6 +157,7 @@ object CapabilityProbe {
             highSpeedVideoSizes = map?.getHighSpeedVideoSizes()?.map { it.toInfo() } ?: emptyList(),
             highSpeedFpsBySize = highSpeedFpsBySize,
             dynamicRangeProfiles = dynamicRangeProfiles,
+            samsungLogRequestKeys = samsungLogRequestKeys,
             flashAvailable = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
             logicalMultiCamera = capabilities.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA),
             physicalCameraIds = characteristics.physicalCameraIds.toList(),
