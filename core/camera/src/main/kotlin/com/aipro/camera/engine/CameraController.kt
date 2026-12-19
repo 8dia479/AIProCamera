@@ -233,6 +233,8 @@ class CameraController(context: Context) {
     private var pendingYuvFrame: kotlinx.coroutines.CompletableDeferred<YuvFrame>? = null
     private var stillSize: Size = Size(4000, 3000)
     @Volatile private var preferredStillSize: SizeInfo? = null
+    @Volatile private var selectedStillFormat: StillFormat = StillFormat.JPEG
+    private var stillReaderImageFormat: Int = ImageFormat.JPEG
     /** True when the selected JPEG exists only in Camera2's maximum-resolution pixel mode. */
     @Volatile private var maximumResolutionPhotoSelected: Boolean = false
 
@@ -502,41 +504,74 @@ class CameraController(context: Context) {
      * selected ratio's JPEG size does not match the preview stream, the still size follows the stream
      * and the framing ratio is applied when the JPEG is written (and by the preview clip box).
      */
+    private fun stillOutputSizes(caps: CameraCapabilities): List<SizeInfo> =
+        if (selectedStillFormat == StillFormat.HEIF) caps.heifSizes else (caps.jpegSizes.ifEmpty { caps.yuvSizes })
+
     private fun alignStillToPreview(caps: CameraCapabilities) {
         // Maximum-resolution JPEG outputs are configured in a dedicated still-only session.
-        // Do not silently replace them with a lower-resolution default-mode stream.
         if (maximumResolutionPhotoSelected) return
         if (previewSize.width <= 0 || stillSize.width <= 0) return
         val preview = previewSize.width.toFloat() / previewSize.height
         val still = stillSize.width.toFloat() / stillSize.height
         if (kotlin.math.abs(preview - still) / preview <= 0.02f) return
-        val sizes = caps.jpegSizes.ifEmpty { caps.yuvSizes }
+        val sizes = stillOutputSizes(caps)
         val plan = RatioSizing.planRatio(sizes, preview, MAX_STILL_PIXELS) ?: return
         AiproLog.i(
             TAG,
-            "still size aligned to preview stream: ${stillSize.width}x${stillSize.height} → " +
+            "${selectedStillFormat} still size aligned to preview stream: ${stillSize.width}x${stillSize.height} → " +
                 "${plan.outputWidth}x${plan.outputHeight} (stream aspect %.3f)".format(preview),
         )
         stillSize = Size(plan.streamSize.width, plan.streamSize.height)
     }
 
-    /** Standard JPEG sizes plus explicitly advertised maximum-resolution pixel-mode JPEGs. */
+    /** Lists only real output sizes advertised for the selected still-image format. */
     fun photoResolutionOptions(): List<SizeInfo> {
         val caps = cameraId?.let { capabilities(it) } ?: return emptyList()
-        val standard = (caps.jpegSizes.ifEmpty { caps.yuvSizes }).filter { size ->
+        val standard = stillOutputSizes(caps).filter { size ->
             size.width.toLong() * size.height <= MAX_STILL_PIXELS &&
                 kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
         }
-        val maximum = caps.maximumResolutionJpegSizes.filter { size ->
-            kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
-        }
-        return (standard + maximum).distinct()
-            .sortedByDescending { it.width.toLong() * it.height }
+        val maximum = if (selectedStillFormat == StillFormat.JPEG) {
+            caps.maximumResolutionJpegSizes.filter { size ->
+                kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+            }
+        } else emptyList()
+        return (standard + maximum).distinct().sortedByDescending { it.width.toLong() * it.height }
     }
 
     fun selectedPhotoResolution(): SizeInfo =
         preferredStillSize?.takeIf { it in photoResolutionOptions() }
             ?: SizeInfo(stillSize.width, stillSize.height)
+
+    fun selectedStillFormat(): StillFormat = selectedStillFormat
+
+    fun setStillFormat(format: StillFormat): Boolean {
+        if (format == StillFormat.JPEG_R) return false
+        val caps = cameraId?.let { capabilities(it) } ?: return false
+        if (format == StillFormat.HEIF && caps.heifSizes.isEmpty()) return false
+        if (selectedStillFormat == format) return true
+        val oldStill = stillSize
+        val oldPreview = previewSize
+        selectedStillFormat = format
+        preferredStillSize = null
+        maximumResolutionPhotoSelected = false
+        stillSize = chooseStillSize(caps)
+        previewSize = choosePreviewSize(caps, viewSize)
+        alignStillToPreview(caps)
+        previewTexture?.setDefaultBufferSize(previewSize.width, previewSize.height)
+        updateGeometry(caps)
+        publishActiveCamera(caps)
+        if (device != null && mode == CaptureMode.PHOTO) {
+            handler.post {
+                if (oldStill != stillSize || oldPreview != previewSize || stillReaderImageFormat != imageFormatForStillFormat()) {
+                    recreateSession()
+                } else {
+                    applyRepeatingRequest()
+                }
+            }
+        }
+        return true
+    }
 
     fun isMaximumResolutionPhotoSelected(): Boolean = maximumResolutionPhotoSelected
 
@@ -546,7 +581,8 @@ class CameraController(context: Context) {
         preferredStillSize = size
         val oldStill = stillSize
         val oldPreview = previewSize
-        maximumResolutionPhotoSelected = size in caps.maximumResolutionJpegSizes
+        maximumResolutionPhotoSelected = selectedStillFormat == StillFormat.JPEG &&
+            size in caps.maximumResolutionJpegSizes
         stillSize = Size(size.width, size.height)
         previewSize = choosePreviewSize(caps, viewSize)
         alignStillToPreview(caps)
@@ -566,24 +602,30 @@ class CameraController(context: Context) {
         val ratioMatches: (SizeInfo) -> Boolean = { size ->
             kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
         }
-        val maximumPreferred = preferredStillSize?.takeIf {
-            it in caps.maximumResolutionJpegSizes && ratioMatches(it)
-        }
-        if (maximumPreferred != null) {
-            maximumResolutionPhotoSelected = true
-            return Size(maximumPreferred.width, maximumPreferred.height)
+        if (selectedStillFormat == StillFormat.JPEG) {
+            val maximumPreferred = preferredStillSize?.takeIf {
+                it in caps.maximumResolutionJpegSizes && ratioMatches(it)
+            }
+            if (maximumPreferred != null) {
+                maximumResolutionPhotoSelected = true
+                return Size(maximumPreferred.width, maximumPreferred.height)
+            }
         }
         maximumResolutionPhotoSelected = false
-        val available = caps.jpegSizes.ifEmpty { caps.yuvSizes }
+        val available = stillOutputSizes(caps)
         val preferred = preferredStillSize?.takeIf { size ->
             size in available &&
                 size.width.toLong() * size.height <= MAX_STILL_PIXELS &&
                 ratioMatches(size)
         }
         val chosen = preferred ?: RatioSizing.plan(available, stillAspect, maxPixels = MAX_STILL_PIXELS)?.streamSize
+            ?: available.minByOrNull { kotlin.math.abs(it.width.toDouble() / it.height - stillAspect.ratio) }
             ?: SizeInfo(4000, 3000)
         return Size(chosen.width, chosen.height)
     }
+
+    private fun imageFormatForStillFormat(): Int =
+        if (selectedStillFormat == StillFormat.HEIF) ImageFormat.HEIC else ImageFormat.JPEG
 
     /** Sets the framing ratio. Re-selects the JPEG stream size; the caller must reopen the session. */
     fun setAspectRatio(option: AspectRatioOption): Boolean {
