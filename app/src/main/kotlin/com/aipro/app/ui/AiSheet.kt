@@ -137,7 +137,7 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                     Column {
                         Text("${model.displayName} · ${model.task}", fontSize = 11.sp)
                         Text(
-                            "${model.inputShape} → ${model.outputShape} · ${model.dataType} · 검증 ${if (model.verified) "OK" else "실패"}",
+                            "${if (model.inputShapes.isNotEmpty()) model.inputShapes else listOf(model.inputShape)} → ${model.outputShape} · ${model.dataType} · 검증 ${if (model.verified) "OK" else "실패"}",
                             fontSize = 9.sp,
                             fontFamily = FontFamily.Monospace,
                         )
@@ -153,6 +153,13 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                         label = { Text(task.label, fontSize = 10.sp) },
                     )
                 }
+            }
+            if (pendingTask == ModelTask.OBJECT_REMOVAL) {
+                Text(
+                    "AI 지우개 모델 규격: 2개 입력 텐서 필요. 첫 번째는 RGB 이미지 [1,H,W,3], 두 번째는 단일 채널 마스크 [1,H,W,1]. " +
+                        "마스크의 흰색 영역을 교체하고 검은색 영역은 보존해야 합니다. 모델 설명에 이 규격이 명시된 파일만 설치하세요.",
+                    fontSize = 9.sp,
+                )
             }
             Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-tflite", "*/*")) }) {
                 Text("${pendingTask.label} 모델 설치 (.tflite)")
