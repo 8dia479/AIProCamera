@@ -157,7 +157,7 @@ class ToneShaderProgram {
             drawInternal(
                 textureId = textureId,
                 externalTexture = false,
-                texMatrix = IDENTITY_MATRIX,
+                texMatrix = BITMAP_FLIP_MATRIX,
                 tone = tone,
                 rollRadians = rollRadians,
                 zoom = zoom,
@@ -263,11 +263,12 @@ class ToneShaderProgram {
         const val TAG = "ToneShader"
 
         /** x,y, u,v for two triangles covering the viewport (triangle strip). */
-        val IDENTITY_MATRIX = floatArrayOf(
+        // Android Bitmap row 0 is the top edge; OpenGL texture coordinates are bottom-up.
+        val BITMAP_FLIP_MATRIX = floatArrayOf(
             1f, 0f, 0f, 0f,
-            0f, 1f, 0f, 0f,
+            0f, -1f, 0f, 0f,
             0f, 0f, 1f, 0f,
-            0f, 0f, 0f, 1f,
+            0f, 1f, 0f, 1f,
         )
         val FULL_RECT_COORDS = floatArrayOf(
             -1f, -1f, 0f, 0f,
