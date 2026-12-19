@@ -582,6 +582,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setVideoFps(fps: Int) {
         if (_ui.value.recordingStartedAt != null) return
+        if (fps >= 120 && _ui.value.actionMode) {
+            _ui.update { it.copy(message = "120/240fps 고속 촬영에서는 센서 추적 액션 크롭이 제한돼. 액션 모드를 끄고 선택해.") }
+            return
+        }
         if (!controller.setVideoFps(fps)) return
         _ui.update {
             it.copy(
@@ -804,6 +808,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // Changing Action Mode rebuilds the Camera2 request/session and must be done before REC.
         if (_ui.value.recordingStartedAt != null) return
         val enable = !_ui.value.actionMode
+        if (enable && _ui.value.videoFps >= 120) {
+            _ui.update { it.copy(message = "센서 추적 액션 모드는 60fps 이하에서 사용할 수 있어. 120/240fps는 일반 고속 촬영으로 전환해.") }
+            return
+        }
         controller.setActionMode(enable)
         if (enable && _ui.value.mode == CaptureMode.VIDEO && !_ui.value.horizonLock && horizonController.isSupported) {
             val started = runCatching { horizonController.start() }.getOrDefault(false)
