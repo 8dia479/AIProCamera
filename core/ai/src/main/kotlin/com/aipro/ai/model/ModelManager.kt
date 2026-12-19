@@ -47,6 +47,18 @@ class ModelManager(private val context: Context) {
         verifyFlatBuffer(target)
 
         val probe = probeShapes(target)
+        if (task == ModelTask.HORIZON_ESTIMATION) {
+            require(probe.loaded) { "AI 수평선 모델을 불러올 수 없습니다: ${probe.detail ?: "LiteRT 오류"}" }
+            require(
+                probe.inputShape.size == 4 && probe.inputShape[0] == 1 &&
+                    probe.inputShape[1] > 0 && probe.inputShape[2] > 0 && probe.inputShape[3] == 1 &&
+                    probe.dataType.contains("FLOAT", ignoreCase = true)
+            ) { "AI 수평선 입력은 FLOAT32 [1,H,W,1] 이어야 합니다" }
+            require(
+                probe.outputShape.fold(1L) { acc, dim -> acc * dim } == 2L &&
+                    probe.outputDataType.contains("FLOAT", ignoreCase = true)
+            ) { "AI 수평선 출력은 FLOAT32 angle/confidence 두 값이어야 합니다" }
+        }
         val manifest = ModelManifest(
             id = id,
             task = task.name,
@@ -100,6 +112,7 @@ class ModelManager(private val context: Context) {
         val inputShapes: List<List<Int>>,
         val outputShape: List<Int>,
         val dataType: String,
+        val outputDataType: String,
         val inputScale: Float,
         val inputZeroPoint: Int,
         val outputScale: Float,
@@ -122,6 +135,7 @@ class ModelManager(private val context: Context) {
                 inputShapes = engine.inputShapes,
                 outputShape = engine.outputShape,
                 dataType = engine.inputDataType,
+                outputDataType = engine.outputDataType,
                 inputScale = 0f,
                 inputZeroPoint = 0,
                 outputScale = 0f,
@@ -131,7 +145,7 @@ class ModelManager(private val context: Context) {
         }
     }.getOrElse { error ->
         AiproLog.w("ModelManager", "model could not be loaded", error)
-        ShapeProbe(false, emptyList(), emptyList(), emptyList(), "unknown", 0f, 0, 0f, 0, error.message)
+        ShapeProbe(false, emptyList(), emptyList(), emptyList(), "unknown", "unknown", 0f, 0, 0f, 0, error.message)
     }
 
     private fun sha256(file: File): String {
