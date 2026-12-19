@@ -724,7 +724,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun isLocalObjectRemovalReady(): Boolean {
         val model = modelManager.modelFor(ModelTask.OBJECT_REMOVAL) ?: return false
-        return model.inputShapes.size >= 2 &&
+        return model.inputShapes.size == 2 &&
             model.inputShapes[0].size >= 4 &&
             model.inputShapes[1].size >= 4
     }
