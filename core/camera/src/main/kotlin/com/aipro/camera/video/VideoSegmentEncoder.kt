@@ -42,7 +42,7 @@ internal class VideoSegmentEncoder(
     private val horizonSamples: List<HorizonSample> = emptyList(),
     private val frameRate: Int = 30,
     private val slowMotionSpeed: Float = 1.0f,
-    private val frameInterpolator: ((previous: android.graphics.Bitmap, next: android.graphics.Bitmap, fraction: Float) -> android.graphics.Bitmap?)? = null,
+    private val frameInterpolator: ((previous: android.graphics.Bitmap, next: android.graphics.Bitmap, fractions: List<Float>) -> List<android.graphics.Bitmap>?)? = null,
 ) {
 
     data class SegmentResult(
@@ -314,15 +314,21 @@ internal class VideoSegmentEncoder(
                             } else {
                                 val intervalSteps = (1f / slowMotionSpeed).roundToInt().coerceIn(2, 20)
                                 val sourceSpanUs = (ptsUs - previousSourceTimeUs).coerceAtLeast(1L)
-                                for (step in 1..intervalSteps) {
-                                    val fraction = step.toFloat() / intervalSteps.toFloat()
-                                    val frame = if (step == intervalSteps) {
-                                        sourceFrame
-                                    } else {
-                                        frameInterpolator?.invoke(previous, sourceFrame, fraction)
-                                            ?: throw IllegalStateException("AI 프레임 보간 모델 추론 실패")
-                                    }
+                                val intermediateFractions = (1 until intervalSteps).map {
+                                    it.toFloat() / intervalSteps.toFloat()
+                                }
+                                val intermediateFrames = frameInterpolator?.invoke(
+                                    previous,
+                                    sourceFrame,
+                                    intermediateFractions,
+                                ) ?: throw IllegalStateException("AI 프레임 보간 모델 추론 실패")
+                                check(intermediateFrames.size == intermediateFractions.size) {
+                                    "AI 보간 모델이 요청한 수만큼 프레임을 생성하지 못했습니다"
+                                }
+                                for (index in intermediateFrames.indices) {
+                                    val fraction = intermediateFractions[index]
                                     val sampleTimeUs = previousSourceTimeUs + (sourceSpanUs * fraction).toLong()
+                                    val frame = intermediateFrames[index]
                                     drawSlowMotionOutputFrame(
                                         bitmap = frame,
                                         sourceTimeUs = sampleTimeUs,
@@ -337,8 +343,22 @@ internal class VideoSegmentEncoder(
                                         texelY = texelY,
                                     )
                                     ++frames
-                                    if (frame !== sourceFrame) frame.recycle()
+                                    frame.recycle()
                                 }
+                                drawSlowMotionOutputFrame(
+                                    bitmap = sourceFrame,
+                                    sourceTimeUs = ptsUs,
+                                    startUs = startUs,
+                                    speed = slowMotionSpeed,
+                                    shader = shader,
+                                    egl = egl,
+                                    eglSurface = eglSurface,
+                                    filter = filter,
+                                    frameAspect = frameAspect,
+                                    texelX = texelX,
+                                    texelY = texelY,
+                                )
+                                ++frames
                                 previous.recycle()
                             }
                             previousSourceFrame = sourceFrame
