@@ -36,27 +36,73 @@ class FrameInterpolationRunner(
             manifest.outputShape[3] >= 3
     }
 
-    fun interpolate(previous: Bitmap, next: Bitmap, fraction: Float): Bitmap? {
-        if (fraction <= 0.0001f) return previous.copy(Bitmap.Config.ARGB_8888, false)
-        if (fraction >= 0.9999f) return next.copy(Bitmap.Config.ARGB_8888, false)
+    fun interpolate(previous: Bitmap, next: Bitmap, fraction: Float): Bitmap? =
+        interpolateBatch(previous, next, listOf(fraction))?.firstOrNull()
+
+    /**
+     * Produces multiple requested temporal fractions while sharing midpoint predictions across
+     * the subdivision tree. This avoids re-running the same midpoint inference for 0.1/0.2/0.3...
+     */
+    fun interpolateBatch(previous: Bitmap, next: Bitmap, fractions: List<Float>): List<Bitmap>? {
         if (!isReady()) return null
-        return interpolateRecursive(previous, next, fraction.coerceIn(0f, 1f), depth = 0)
+        if (fractions.isEmpty()) return emptyList()
+        val output = arrayOfNulls<Bitmap>(fractions.size)
+        val pending = fractions.indices
+            .filter { fractions[it] > 0.0001f && fractions[it] < 0.9999f }
+        fractions.forEachIndexed { index, fraction ->
+            when {
+                fraction <= 0.0001f -> output[index] = previous.copy(Bitmap.Config.ARGB_8888, false)
+                fraction >= 0.9999f -> output[index] = next.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        return try {
+            subdivide(
+                left = previous,
+                right = next,
+                leftTime = 0f,
+                rightTime = 1f,
+                targetIndices = pending,
+                fractions = fractions,
+                outputs = output,
+                depth = 0,
+            )
+            output.map { it ?: error("중간 프레임 생성 결과가 비었습니다") }
+        } catch (error: Throwable) {
+            output.filterNotNull().forEach { it.recycle() }
+            AiproLog.w("FrameInterpolator", "frame batch failed", error)
+            null
+        }
     }
 
-    private fun interpolateRecursive(
-        previous: Bitmap,
-        next: Bitmap,
-        fraction: Float,
+    private fun subdivide(
+        left: Bitmap,
+        right: Bitmap,
+        leftTime: Float,
+        rightTime: Float,
+        targetIndices: List<Int>,
+        fractions: List<Float>,
+        outputs: Array<Bitmap?>,
         depth: Int,
-    ): Bitmap? {
-        if (depth > 5) return null
-        val midpoint = inferMidpoint(previous, next) ?: return null
-        return try {
-            when {
-                abs(fraction - 0.5f) < 0.0001f -> midpoint.copy(Bitmap.Config.ARGB_8888, false)
-                fraction < 0.5f -> interpolateRecursive(previous, midpoint, fraction * 2f, depth + 1)
-                else -> interpolateRecursive(midpoint, next, (fraction - 0.5f) * 2f, depth + 1)
+    ) {
+        if (targetIndices.isEmpty()) return
+        require(depth <= 8) { "보간 세분화 깊이 초과" }
+        val midTime = (leftTime + rightTime) * 0.5f
+        val midpoint = inferMidpoint(left, right)
+            ?: error("AI midpoint 추론 실패 (depth=$depth)")
+        try {
+            val leftTargets = mutableListOf<Int>()
+            val rightTargets = mutableListOf<Int>()
+            for (index in targetIndices) {
+                val target = fractions[index]
+                when {
+                    kotlin.math.abs(target - midTime) < 0.0001f ->
+                        outputs[index] = midpoint.copy(Bitmap.Config.ARGB_8888, false)
+                    target < midTime -> leftTargets += index
+                    else -> rightTargets += index
+                }
             }
+            subdivide(left, midpoint, leftTime, midTime, leftTargets, fractions, outputs, depth + 1)
+            subdivide(midpoint, right, midTime, rightTime, rightTargets, fractions, outputs, depth + 1)
         } finally {
             midpoint.recycle()
         }
