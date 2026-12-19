@@ -971,6 +971,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         slowMotionSpeed: Float = 1.0f,
         aiUpscale2x: Boolean = false,
         aiDeblur: Boolean = false,
+        aiAutoTone: Boolean = false,
         photoPurpose: ShootingPurpose? = null,
     ) {
         when (item.type) {
@@ -1034,6 +1035,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     slowMotionSpeed = slowMotionSpeed,
                     aiUpscale2x = aiUpscale2x,
                     aiDeblur = aiDeblur,
+                    aiAutoTone = aiAutoTone,
                 )
                 refreshVideoJobs()
                 _ui.update { it.copy(message = "동영상 색상·선명도 후처리 대기열에 추가됨 · 원본 보존") }
