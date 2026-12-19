@@ -52,7 +52,9 @@ fun CameraScreen(vm: CameraViewModel, state: CameraUiState) {
     val fold = rememberFoldInfo()
 
     Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        if (state.showGallery) {
+            GalleryScreen(state = state, vm = vm)
+        } else BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val compact = maxWidth < 420.dp
             if (fold.posture == FoldPosture.HORIZONTAL_HALF_OPENED) {
                 // Flex mode now uses the same Galaxy controls as the normal layout (the old pro-only
