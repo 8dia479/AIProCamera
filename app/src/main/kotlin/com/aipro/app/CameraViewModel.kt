@@ -498,7 +498,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         liveProcessor = processor
         processor.setFocusPeaking(state.focusPeaking)
         controller.attachPreviewSurface(input, width, height)
-        _ui.update { it.copy(message = "실시간 프리뷰 효과 켜짐 · 녹화 원본에는 미적용") }
+        _ui.update {
+            it.copy(
+                message = if (state.realtimeProcessing) {
+                    "실시간 프리뷰 색보정 켜짐 · 녹화 원본에는 미적용"
+                } else if (state.focusPeaking) {
+                    "초점 피킹 켜짐 · 초점이 맞은 고주파 윤곽을 빨간색으로 표시 · 프리뷰 전용"
+                } else {
+                    "프리뷰 GL 처리 켜짐"
+                },
+            )
+        }
     }
 
     private fun stopLiveProcessor() {
