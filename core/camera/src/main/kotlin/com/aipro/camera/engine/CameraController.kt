@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
+import android.util.Range
 import android.view.Surface
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -137,6 +139,11 @@ class CameraController(context: Context) {
     fun setActionMode(enabled: Boolean) {
         if (actionMode == enabled) return
         actionMode = enabled
+        if (enabled) {
+            actionReferenceSet = false
+            actionPitchDegrees = 0f
+            actionYawDegrees = 0f
+        }
         handler.post {
             if (device != null) recreateSession()
         }
@@ -144,6 +151,23 @@ class CameraController(context: Context) {
 
     /** Extra zoom that action mode adds so the stabiliser has room to move the crop window. */
     private fun actionCropZoom(): Float = if (actionMode) 1.25f else 1f
+
+    /** Sensor pose drives a bounded crop-window offset while the encoder canvas stays fixed. */
+    fun setActionMotion(pitchDegrees: Float, yawDegrees: Float) {
+        if (!actionMode || mode != CaptureMode.VIDEO) return
+        if (!pitchDegrees.isFinite() || !yawDegrees.isFinite()) return
+        if (!actionReferenceSet) {
+            actionReferencePitch = pitchDegrees
+            actionReferenceYaw = yawDegrees
+            actionReferenceSet = true
+        }
+        actionPitchDegrees = pitchDegrees
+        actionYawDegrees = yawDegrees
+        val now = System.nanoTime()
+        if (now - lastActionRequestNanos < 16_666_667L) return
+        lastActionRequestNanos = now
+        handler.post { if (actionMode && mode == CaptureMode.VIDEO) applyRepeatingRequest() }
+    }
 
     /**
      * Live roll reported by the horizon lock, in degrees. Read when a still is written so the saved
@@ -212,6 +236,16 @@ class CameraController(context: Context) {
     private var recorderTarget: SinkTarget? = null
     private var recorderSize: Size? = null
     @Volatile private var preferredVideoSize: SizeInfo? = null
+    @Volatile private var preferredVideoFps: Int = 60
+    @Volatile private var recordingHighSpeed: Boolean = false
+    @Volatile private var recordingFps: Int = 30
+    @Volatile private var recordingCodecLabel: String = "H.264"
+    @Volatile private var actionPitchDegrees: Float = 0f
+    @Volatile private var actionYawDegrees: Float = 0f
+    @Volatile private var actionReferencePitch: Float = 0f
+    @Volatile private var actionReferenceYaw: Float = 0f
+    @Volatile private var actionReferenceSet: Boolean = false
+    @Volatile private var lastActionRequestNanos: Long = 0L
     private var recordStartedAt = 0L
     @Volatile private var videoCaptureFrameCount = 0L
 
@@ -537,23 +571,63 @@ class CameraController(context: Context) {
         return true
     }
 
-    /** Available native recording sizes for the current framing ratio, largest first. */
+    /** Native recorder and constrained-high-speed sizes for the current framing ratio. */
     fun videoResolutionOptions(): List<SizeInfo> {
         val caps = cameraId?.let { capabilities(it) } ?: return emptyList()
-        val matching = caps.videoSizes.filter { size ->
+        val all = (caps.videoSizes + caps.highSpeedVideoSizes).distinct()
+        val matching = all.filter { size ->
             kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
         }
-        val pool = matching.ifEmpty { caps.videoSizes.filter { VideoProfileSelector.is16x9(it) } }
-            .ifEmpty { caps.videoSizes }
-        return pool.distinct().sortedByDescending { it.width.toLong() * it.height }
+        val pool = matching.ifEmpty { all.filter { VideoProfileSelector.is16x9(it) } }
+            .ifEmpty { all }
+        return pool.sortedByDescending { it.width.toLong() * it.height }
     }
 
     fun selectedVideoResolution(): SizeInfo? =
         preferredVideoSize?.takeIf { it in videoResolutionOptions() } ?: videoResolutionOptions().firstOrNull()
 
+    /** FPS choices are derived from normal AE ranges and constrained-high-speed ranges for this size. */
+    fun videoFpsOptions(size: SizeInfo? = selectedVideoResolution()): List<Int> {
+        val id = cameraId ?: return listOf(24, 30)
+        val targetSize = size ?: return listOf(24, 30)
+        val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return listOf(24, 30)
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return listOf(24, 30)
+        val advertisedRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
+        val minFrameDuration = runCatching {
+            map.getOutputMinFrameDuration(MediaRecorder::class.java, Size(targetSize.width, targetSize.height))
+        }.getOrDefault(0L)
+        val maxBySize = if (minFrameDuration > 0L) (1_000_000_000.0 / minFrameDuration).toInt() else 60
+        val normal = listOf(24, 30, 60).filter { fps ->
+            fps <= maxBySize && advertisedRanges.any { it.lower <= fps && it.upper >= fps }
+        }
+        val highSpeed = capsForCurrentCamera()?.highSpeedFpsBySize
+            ?.get("${targetSize.width}x${targetSize.height}")
+            .orEmpty()
+        return (normal + highSpeed).distinct().sorted()
+    }
+
+    fun selectedVideoFps(): Int {
+        val options = videoFpsOptions()
+        return preferredVideoFps.takeIf { it in options }
+            ?: options.lastOrNull { it <= 60 }
+            ?: options.firstOrNull()
+            ?: 30
+    }
+
+    fun setVideoFps(fps: Int): Boolean {
+        if (fps !in videoFpsOptions()) return false
+        preferredVideoFps = fps
+        return true
+    }
+
+    private fun capsForCurrentCamera(): CameraCapabilities? = cameraId?.let { capabilities(it) }
+
     fun setVideoResolution(size: SizeInfo): Boolean {
         if (size !in videoResolutionOptions()) return false
         preferredVideoSize = size
+        if (preferredVideoFps !in videoFpsOptions(size)) {
+            preferredVideoFps = videoFpsOptions(size).lastOrNull { it <= 60 } ?: 30
+        }
         return true
     }
 
@@ -798,8 +872,19 @@ class CameraController(context: Context) {
         CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
         if (mode == CaptureMode.VIDEO) {
             applyVideoStabilization(builder, characteristics)
+            if (recordingHighSpeed && recorderSize != null) {
+                val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                val ranges = runCatching {
+                    map?.getHighSpeedVideoFpsRangesFor(recorderSize!!)
+                }.getOrNull().orEmpty()
+                val targetRange = ranges.firstOrNull { it.lower == recordingFps && it.upper == recordingFps }
+                    ?: ranges.firstOrNull { it.lower <= recordingFps && it.upper >= recordingFps }
+                if (targetRange != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetRange)
+            }
         }
-        if (actionMode) {
+        if (actionMode && !recordingHighSpeed) {
+            applyActionCrop(builder, characteristics)
+        } else if (actionMode) {
             applyZoom(builder, manual.zoomRatio * actionCropZoom(), characteristics)
         }
         return builder.build()
@@ -843,15 +928,48 @@ class CameraController(context: Context) {
         AiproLog.i(TAG, "horizon freeze exposure ISO=$targetIso shutter=1/1000s (sensor range clamped)")
     }
 
+    /** EIS is the default for video; use OIS only as a fallback to avoid stacking both systems. */
     private fun applyVideoStabilization(builder: CaptureRequest.Builder, characteristics: CameraCharacteristics) {
         val modes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-        if (modes != null && modes.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-        }
+        val eisAvailable = !recordingHighSpeed &&
+            modes?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+        builder.set(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            if (eisAvailable) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+        )
         val ois = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-        if (ois != null && ois.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
-        }
+        val oisAvailable = ois?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+        builder.set(
+            CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+            if (!eisAvailable && !recordingHighSpeed && oisAvailable) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+            else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF,
+        )
+    }
+
+    /** A fixed 1.25x window moves within the sensor array; encoder output dimensions never change. */
+    private fun applyActionCrop(builder: CaptureRequest.Builder, characteristics: CameraCharacteristics) {
+        val active = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        val base = com.aipro.camera.capture.CropPlanner.centered(active.width(), active.height(), streamAspect, actionCropZoom())
+        val maxOffsetX = ((active.width() - base.width) / 2f).coerceAtLeast(0f)
+        val maxOffsetY = ((active.height() - base.height) / 2f).coerceAtLeast(0f)
+        val pitchDelta = normalizeMotionDelta(actionPitchDegrees - actionReferencePitch)
+        val yawDelta = normalizeMotionDelta(actionYawDegrees - actionReferenceYaw)
+        val offsetX = (-yawDelta / 18f).coerceIn(-1f, 1f) * maxOffsetX
+        val offsetY = (pitchDelta / 18f).coerceIn(-1f, 1f) * maxOffsetY
+        val left = (active.left + (active.width() - base.width) / 2f + offsetX)
+            .toInt().coerceIn(active.left, active.right - base.width)
+        val top = (active.top + (active.height() - base.height) / 2f + offsetY)
+            .toInt().coerceIn(active.top, active.bottom - base.height)
+        builder.set(CaptureRequest.SCALER_CROP_REGION,
+            android.graphics.Rect(left, top, left + base.width, top + base.height))
+    }
+
+    private fun normalizeMotionDelta(value: Float): Float {
+        var result = value % 360f
+        if (result > 180f) result -= 360f
+        if (result < -180f) result += 360f
+        return result
     }
 
     private fun applyRepeatingRequest() {
