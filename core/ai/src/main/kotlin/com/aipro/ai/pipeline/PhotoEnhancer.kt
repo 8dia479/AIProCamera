@@ -89,20 +89,28 @@ class PhotoEnhancer(
         // 4) Optional upscaling --------------------------------------------------
         if (plan.upscaleFactor > 1) {
             val srModel = models.modelFor(ModelTask.SUPER_RESOLUTION)
-            val srResult = srModel?.let { runModel(ModelTask.SUPER_RESOLUTION, current, threads, backend, maxOutputScale = plan.upscaleFactor) }
-            if (srResult != null && srResult.width > current.width) {
+            val srResult = srModel?.let {
+                runModel(
+                    ModelTask.SUPER_RESOLUTION,
+                    current,
+                    threads,
+                    backend,
+                    maxOutputScale = plan.upscaleFactor,
+                )
+            }
+            if (srResult != null && srResult.width > current.width && srResult.height > current.height) {
                 current.recycle()
                 current = srResult
                 usedModels += srModel!!.id
-                steps += "upscale(model:${srModel.displayName} ${srResult.width}x${srResult.height})"
+                steps += "upscale(ai-model:${srModel.displayName} ${srResult.width}x${srResult.height})"
             } else {
-                val upscaled = NativeImageOps.upscale(current, plan.upscaleFactor)
-                if (upscaled != null) {
-                    current.recycle()
-                    current = upscaled
-                    steps += "upscale(bicubic x${plan.upscaleFactor} ${upscaled.width}x${upscaled.height})"
+                srResult?.recycle()
+                // Never label a bicubic resize as AI super-resolution. Keep the source-sized image
+                // until a compatible local model has actually produced additional learned detail.
+                steps += if (srModel == null) {
+                    "upscale(skipped: 로컬 SUPER_RESOLUTION 모델 미설치)"
                 } else {
-                    steps += "upscale(skipped: 메모리/모델 없음)"
+                    "upscale(skipped: 모델 추론 실패 또는 배율 출력 미지원)"
                 }
             }
         }
