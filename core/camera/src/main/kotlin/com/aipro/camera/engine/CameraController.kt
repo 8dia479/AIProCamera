@@ -13,7 +13,11 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.DynamicRangeProfiles
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.TonemapCurve
 import android.media.MediaCodecList
+import android.media.MediaCodecInfo
 import android.media.MediaRecorder
 import android.graphics.YuvImage
 import android.os.Build
@@ -250,6 +254,9 @@ class CameraController(context: Context) {
     @Volatile private var recordingHighSpeed: Boolean = false
     @Volatile private var recordingFps: Int = 30
     @Volatile private var recordingCodecLabel: String = "H.264"
+    @Volatile private var requestedDynamicRangeProfile: Long = DynamicRangeProfiles.STANDARD
+    @Volatile private var recordingDynamicRangeProfile: Long = DynamicRangeProfiles.STANDARD
+    @Volatile private var videoFlatLogEnabled: Boolean = false
     @Volatile private var actionPitchDegrees: Float = 0f
     @Volatile private var actionYawDegrees: Float = 0f
     @Volatile private var actionReferencePitch: Float = 0f
@@ -632,6 +639,50 @@ class CameraController(context: Context) {
         return true
     }
 
+    fun isVideoHdr10PlusSupported(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || selectedVideoFps() >= 120) return false
+        val caps = capsForCurrentCamera() ?: return false
+        if ("HDR10_PLUS" !in caps.dynamicRangeProfiles) return false
+        val size = selectedVideoResolution() ?: return false
+        return findHevcProfileLevel(
+            size,
+            selectedVideoFps(),
+            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus,
+        ) != null
+    }
+
+    fun isVideoHdr10PlusEnabled(): Boolean =
+        requestedDynamicRangeProfile == DynamicRangeProfiles.HDR10_PLUS
+
+    fun setVideoHdr10PlusEnabled(enabled: Boolean): Boolean {
+        if (enabled) {
+            if (!isVideoHdr10PlusSupported()) return false
+            requestedDynamicRangeProfile = DynamicRangeProfiles.HDR10_PLUS
+            videoFlatLogEnabled = false
+        } else {
+            requestedDynamicRangeProfile = DynamicRangeProfiles.STANDARD
+        }
+        return true
+    }
+
+    /** Custom camera tone curve. This is a flat/LOG-like look, not a vendor-native LOG encoding. */
+    fun isVideoFlatLogSupported(): Boolean {
+        val chars = characteristics ?: return false
+        val modes = chars.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
+        val maxPoints = chars.get(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS) ?: 0
+        return modes?.contains(CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE) == true && maxPoints >= 8
+    }
+
+    fun isVideoFlatLogEnabled(): Boolean = videoFlatLogEnabled
+
+    fun setVideoFlatLogEnabled(enabled: Boolean): Boolean {
+        if (enabled && !isVideoFlatLogSupported()) return false
+        videoFlatLogEnabled = enabled
+        if (enabled) requestedDynamicRangeProfile = DynamicRangeProfiles.STANDARD
+        if (device != null && mode == CaptureMode.VIDEO) handler.post { applyRepeatingRequest() }
+        return true
+    }
+
     private fun capsForCurrentCamera(): CameraCapabilities? = cameraId?.let { capabilities(it) }
 
     fun setVideoResolution(size: SizeInfo): Boolean {
@@ -882,6 +933,11 @@ class CameraController(context: Context) {
         recorderSurface?.let { if (it in sessionSurfaces) builder.addTarget(it) }
         analysisReader?.let { if (it.surface in sessionSurfaces) builder.addTarget(it.surface) }
         CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
+        if (mode == CaptureMode.VIDEO && videoFlatLogEnabled &&
+            requestedDynamicRangeProfile == DynamicRangeProfiles.STANDARD
+        ) {
+            applyFlatLogToneMap(builder, characteristics)
+        }
         if (mode == CaptureMode.VIDEO) {
             applyVideoStabilization(builder, characteristics)
             if (recordingHighSpeed && recorderSize != null) {
@@ -938,6 +994,31 @@ class CameraController(context: Context) {
         builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, targetExposureNs)
         builder.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(targetExposureNs, 33_333_333L))
         AiproLog.i(TAG, "horizon freeze exposure ISO=$targetIso shutter=1/1000s (sensor range clamped)")
+    }
+
+    /**
+     * Applies a gentle log-like highlight compression using Camera2's application-defined tone curve.
+     * It is deliberately labelled flat/LOG-like in the UI: Camera2 does not provide a universal
+     * vendor LOG profile, and this is not equivalent to Samsung's native LOG pipeline.
+     */
+    private fun applyFlatLogToneMap(builder: CaptureRequest.Builder, characteristics: CameraCharacteristics) {
+        val modes = characteristics.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
+        val maxPoints = characteristics.get(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS) ?: 0
+        if (modes?.contains(CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE) != true || maxPoints < 8) return
+        val count = minOf(maxPoints, 16).coerceAtLeast(8)
+        val curve = FloatArray(count * 2)
+        for (i in 0 until count) {
+            val x = i.toFloat() / (count - 1).toFloat()
+            // Normalized log curve: retain more highlight gradation than a typical display curve.
+            val y = (kotlin.math.ln(1f + 9f * x) / kotlin.math.ln(10f)).coerceIn(0f, 1f)
+            curve[i * 2] = x
+            curve[i * 2 + 1] = y
+        }
+        runCatching {
+            builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            builder.set(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE)
+            builder.set(CaptureRequest.TONEMAP_CURVE, TonemapCurve(curve, curve, curve))
+        }.onFailure { AiproLog.w(TAG, "flat tone curve rejected by camera HAL", it) }
     }
 
     /** EIS is the default for video; use OIS only as a fallback to avoid stacking both systems. */
@@ -1623,13 +1704,34 @@ class CameraController(context: Context) {
             return Result.failure(IllegalStateException("고속 녹화 세션에서 이 해상도를 지원하지 않습니다"))
         }
         val highSpeedRequested = selection.fps >= 120
-        val videoEncoder = preferredVideoEncoder(selection.size, selection.fps)
-        recordingCodecLabel = if (videoEncoder == MediaRecorder.VideoEncoder.HEVC) "HEVC" else "H.264"
+        val requestedRange = requestedDynamicRangeProfile
+        if (requestedRange != DynamicRangeProfiles.STANDARD && highSpeedRequested) {
+            return Result.failure(IllegalStateException("HDR10+는 일반 프레임률에서만 사용할 수 있습니다"))
+        }
+        val codecProfile = when (requestedRange) {
+            DynamicRangeProfiles.HDR10_PLUS -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+            DynamicRangeProfiles.HDR10 -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+            DynamicRangeProfiles.HLG10 -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+            else -> null
+        }
+        val profileLevel = codecProfile?.let { findHevcProfileLevel(selection.size, selection.fps, it) }
+        if (codecProfile != null && profileLevel == null) {
+            return Result.failure(IllegalStateException("선택된 HDR 프로파일을 이 해상도·FPS의 HEVC 인코더가 지원하지 않습니다"))
+        }
+        val videoEncoder = if (codecProfile != null) MediaRecorder.VideoEncoder.HEVC
+            else preferredVideoEncoder(selection.size, selection.fps)
+        recordingCodecLabel = when (requestedRange) {
+            DynamicRangeProfiles.HDR10_PLUS -> "HEVC Main10 HDR10+"
+            DynamicRangeProfiles.HDR10 -> "HEVC Main10 HDR10"
+            DynamicRangeProfiles.HLG10 -> "HEVC Main10 HLG"
+            else -> if (videoEncoder == MediaRecorder.VideoEncoder.HEVC) "HEVC" else "H.264"
+        }
 
         val target = runCatching { sink.createVideoTarget("video/mp4", ORIGINAL_VIDEO_DIR, "mp4") }
             .getOrElse { return Result.failure(it) }
         recordingFps = selection.fps
         recordingHighSpeed = highSpeedRequested
+        recordingDynamicRangeProfile = requestedRange
 
         // MediaRecorder is a strict state machine:
         // sources -> output format -> output file -> codecs -> prepare().
@@ -1651,6 +1753,9 @@ class CameraController(context: Context) {
             mediaRecorder.setVideoFrameRate(selection.fps)
             mediaRecorder.setVideoEncodingBitRate(VideoProfileSelector.estimateBitrate(selection.size, selection.fps))
             mediaRecorder.setVideoEncoder(videoEncoder)
+            if (profileLevel != null) {
+                mediaRecorder.setVideoEncodingProfileLevel(profileLevel.profile, profileLevel.level)
+            }
             if (withAudio) {
                 mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 mediaRecorder.setAudioEncodingBitRate(192_000)
@@ -1666,6 +1771,7 @@ class CameraController(context: Context) {
         prepared.onFailure { error ->
             recordingHighSpeed = false
             recordingFps = 30
+            recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
             runCatching { target.close() }
             runCatching { sink.delete(target.uri) }
             AiproLog.e(TAG, "recorder prepare failed size=${selection.size.width}x${selection.size.height} audio=$withAudio", error)
@@ -1682,6 +1788,7 @@ class CameraController(context: Context) {
                 mode = CaptureMode.PHOTO
                 recordingHighSpeed = false
                 recordingFps = 30
+                recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
                 recreateSession()
                 return Result.failure(IllegalStateException("MediaRecorder surface 생성 실패"))
             }
@@ -1713,6 +1820,7 @@ class CameraController(context: Context) {
                 mode = CaptureMode.PHOTO
                 recordingHighSpeed = false
                 recordingFps = 30
+                recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
                 recreateSession()
                 _state.value = EngineState.Error("녹화 시작 실패", error)
             }
@@ -1726,6 +1834,7 @@ class CameraController(context: Context) {
             mode = CaptureMode.PHOTO
             recordingHighSpeed = false
             recordingFps = 30
+            recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
             recreateSession()
             _state.value = EngineState.Error("녹화 세션 구성 실패", error)
             return Result.failure(error)
@@ -1757,6 +1866,15 @@ class CameraController(context: Context) {
                 @Suppress("DEPRECATION")
                 if (recordingHighSpeed) {
                     device.createConstrainedHighSpeedCaptureSession(surfaces, callback, handler)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    recordingDynamicRangeProfile != DynamicRangeProfiles.STANDARD
+                ) {
+                    val outputs = surfaces.map { surface ->
+                        OutputConfiguration(surface).apply {
+                            setDynamicRangeProfile(recordingDynamicRangeProfile)
+                        }
+                    }
+                    device.createCaptureSessionByOutputConfigurations(outputs, callback, handler)
                 } else {
                     device.createCaptureSession(surfaces, callback, handler)
                 }
@@ -1787,6 +1905,7 @@ class CameraController(context: Context) {
         mode = CaptureMode.PHOTO
         recordingHighSpeed = false
         recordingFps = 30
+        recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
         recreateSession()
         stopResult.onFailure { error ->
             AiproLog.e(TAG, "recorder stop failed", error)
@@ -1821,18 +1940,31 @@ class CameraController(context: Context) {
     }
 
     /** Prefer HEVC only when an actual encoder advertises this exact size/rate pair. */
-    private fun preferredVideoEncoder(size: SizeInfo, fps: Int): Int {
-        val hevcSupported = runCatching {
-            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { info ->
-                info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) } &&
-                    runCatching {
-                        info.getCapabilitiesForType("video/hevc").videoCapabilities
-                            ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
-                    }.getOrDefault(false)
+    private fun findHevcProfileLevel(
+        size: SizeInfo,
+        fps: Int,
+        requiredProfile: Int? = null,
+    ): MediaCodecInfo.CodecProfileLevel? = runCatching {
+        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+            .asSequence()
+            .filter { info -> info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) } }
+            .mapNotNull { info ->
+                runCatching {
+                    val caps = info.getCapabilitiesForType("video/hevc")
+                    if (caps.videoCapabilities?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) != true) {
+                        return@runCatching null
+                    }
+                    caps.profileLevels.firstOrNull { level ->
+                        requiredProfile == null || level.profile == requiredProfile
+                    }
+                }.getOrNull()
             }
-        }.getOrDefault(false)
-        return if (hevcSupported) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
-    }
+            .firstOrNull()
+    }.getOrNull()
+
+    private fun preferredVideoEncoder(size: SizeInfo, fps: Int): Int =
+        if (findHevcProfileLevel(size, fps) != null) MediaRecorder.VideoEncoder.HEVC
+        else MediaRecorder.VideoEncoder.H264
 
     // -------------------------------------------------------------------- teardown
 
