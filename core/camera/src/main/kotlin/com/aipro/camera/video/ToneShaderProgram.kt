@@ -25,6 +25,21 @@ data class VideoTone(
     val shadows: Float = 0.0f,
     val highlights: Float = 0.0f,
     val gamma: Float = 1.0f,
+    /** Exposure in stops; RGB wheels are independent lift/gamma/gain offsets. */
+    val exposureEv: Float = 0.0f,
+    val blackPoint: Float = 0.0f,
+    val whitePoint: Float = 1.0f,
+    val hueShift: Float = 0.0f,
+    val vibrance: Float = 0.0f,
+    val liftRed: Float = 0.0f,
+    val liftGreen: Float = 0.0f,
+    val liftBlue: Float = 0.0f,
+    val gammaRed: Float = 1.0f,
+    val gammaGreen: Float = 1.0f,
+    val gammaBlue: Float = 1.0f,
+    val gainRed: Float = 1.0f,
+    val gainGreen: Float = 1.0f,
+    val gainBlue: Float = 1.0f,
 )
 
 /**
@@ -52,6 +67,13 @@ class ToneShaderProgram {
     private var shadowsLocation = 0
     private var highlightsLocation = 0
     private var gammaLocation = 0
+    private var exposureLocation = 0
+    private var levelsLocation = 0
+    private var hueLocation = 0
+    private var vibranceLocation = 0
+    private var liftLocation = 0
+    private var gammaRgbLocation = 0
+    private var gainLocation = 0
     private var externalTextureLocation = 0
     private var bitmapTextureLocation = 0
     private var useBitmapLocation = 0
@@ -101,6 +123,13 @@ class ToneShaderProgram {
         shadowsLocation = GLES20.glGetUniformLocation(program, "uShadows")
         highlightsLocation = GLES20.glGetUniformLocation(program, "uHighlights")
         gammaLocation = GLES20.glGetUniformLocation(program, "uGamma")
+        exposureLocation = GLES20.glGetUniformLocation(program, "uExposure")
+        levelsLocation = GLES20.glGetUniformLocation(program, "uLevels")
+        hueLocation = GLES20.glGetUniformLocation(program, "uHue")
+        vibranceLocation = GLES20.glGetUniformLocation(program, "uVibrance")
+        liftLocation = GLES20.glGetUniformLocation(program, "uLift")
+        gammaRgbLocation = GLES20.glGetUniformLocation(program, "uGammaRgb")
+        gainLocation = GLES20.glGetUniformLocation(program, "uGain")
         externalTextureLocation = GLES20.glGetUniformLocation(program, "uTexture")
         bitmapTextureLocation = GLES20.glGetUniformLocation(program, "uBitmapTexture")
         useBitmapLocation = GLES20.glGetUniformLocation(program, "uUseBitmap")
@@ -218,6 +247,32 @@ class ToneShaderProgram {
         GLES20.glUniform1f(shadowsLocation, tone.shadows.coerceIn(-1f, 1f))
         GLES20.glUniform1f(highlightsLocation, tone.highlights.coerceIn(-1f, 1f))
         GLES20.glUniform1f(gammaLocation, tone.gamma.coerceIn(0.5f, 2f))
+        GLES20.glUniform1f(exposureLocation, tone.exposureEv.coerceIn(-4f, 4f))
+        GLES20.glUniform2f(
+            levelsLocation,
+            tone.blackPoint.coerceIn(0f, 0.45f),
+            tone.whitePoint.coerceIn(0.55f, 1f),
+        )
+        GLES20.glUniform1f(hueLocation, tone.hueShift.coerceIn(-180f, 180f) * (Math.PI.toFloat() / 180f))
+        GLES20.glUniform1f(vibranceLocation, tone.vibrance.coerceIn(-1f, 1f))
+        GLES20.glUniform3f(
+            liftLocation,
+            tone.liftRed.coerceIn(-0.25f, 0.25f),
+            tone.liftGreen.coerceIn(-0.25f, 0.25f),
+            tone.liftBlue.coerceIn(-0.25f, 0.25f),
+        )
+        GLES20.glUniform3f(
+            gammaRgbLocation,
+            tone.gammaRed.coerceIn(0.5f, 2f),
+            tone.gammaGreen.coerceIn(0.5f, 2f),
+            tone.gammaBlue.coerceIn(0.5f, 2f),
+        )
+        GLES20.glUniform3f(
+            gainLocation,
+            tone.gainRed.coerceIn(0.5f, 1.8f),
+            tone.gainGreen.coerceIn(0.5f, 1.8f),
+            tone.gainBlue.coerceIn(0.5f, 1.8f),
+        )
 
         vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(aPosition)
@@ -314,6 +369,13 @@ class ToneShaderProgram {
             uniform float uShadows;
             uniform float uHighlights;
             uniform float uGamma;
+            uniform float uExposure;
+            uniform vec2 uLevels;
+            uniform float uHue;
+            uniform float uVibrance;
+            uniform vec3 uLift;
+            uniform vec3 uGammaRgb;
+            uniform vec3 uGain;
             varying vec2 vTexCoord;
 
             vec3 rgbAt(vec2 uv) {
@@ -324,6 +386,9 @@ class ToneShaderProgram {
 
             void main() {
                 vec3 c = rgbAt(vTexCoord);
+                c *= exp2(uExposure);
+                c += uLift;
+                c *= uGain;
                 c += vec3(uBrightness);
                 c.r += uTemperature * 0.08;
                 c.b -= uTemperature * 0.08;
@@ -337,8 +402,8 @@ class ToneShaderProgram {
                 c += uHighlights * highlightMask * 0.18;
 
                 // Contrast stretch: remap the [low, high] window onto [0, 1].
-                float low = uStretch.x;
-                float high = max(uStretch.y, low + 0.004);
+                float low = max(uStretch.x, uLevels.x);
+                float high = max(min(uStretch.y, uLevels.y), low + 0.004);
                 c = clamp((c - low) / (high - low), 0.0, 1.0);
 
                 // Unsharp mask on the centre pixel; tap size comes from the real frame size.
@@ -354,11 +419,27 @@ class ToneShaderProgram {
 
                 // Contrast around mid grey and a neutral-point gamma curve.
                 c = clamp((c - 0.5) * uContrast + 0.5, 0.0, 1.0);
-                c = pow(max(c, vec3(0.0)), vec3(1.0 / uGamma));
+                c = pow(max(c, vec3(0.0)), vec3(1.0) / (vec3(uGamma) * uGammaRgb));
 
-                // Saturation.
+                // Rotate hue in YIQ chroma space for a compact three-channel hue control.
+                float y = dot(c, vec3(0.299, 0.587, 0.114));
+                float i = dot(c, vec3(0.596, -0.274, -0.322));
+                float q = dot(c, vec3(0.211, -0.523, 0.312));
+                float hueCos = cos(uHue);
+                float hueSin = sin(uHue);
+                float rotatedI = i * hueCos - q * hueSin;
+                float rotatedQ = i * hueSin + q * hueCos;
+                c = vec3(
+                    y + 0.956 * rotatedI + 0.621 * rotatedQ,
+                    y - 0.272 * rotatedI - 0.647 * rotatedQ,
+                    y - 1.106 * rotatedI + 1.703 * rotatedQ
+                );
+
+                // Vibrance boosts under-saturated colours more than already saturated ones.
                 float luma = dot(c, vec3(0.299, 0.587, 0.114));
-                c = clamp(mix(vec3(luma), c, uSaturation), 0.0, 1.0);
+                float chroma = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+                float vibranceScale = 1.0 + uVibrance * (1.0 - clamp(chroma * 1.6, 0.0, 1.0));
+                c = clamp(mix(vec3(luma), c, uSaturation * vibranceScale), 0.0, 1.0);
 
                 gl_FragColor = vec4(c, 1.0);
             }
