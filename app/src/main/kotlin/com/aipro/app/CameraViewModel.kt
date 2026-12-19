@@ -726,7 +726,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val model = modelManager.modelFor(ModelTask.OBJECT_REMOVAL) ?: return false
         return model.inputShapes.size == 2 &&
             model.inputShapes[0].size >= 4 &&
-            model.inputShapes[1].size >= 4
+            model.inputShapes[1].size >= 4 &&
+            model.outputShape.getOrNull(3)?.let { it >= 3 } == true
     }
 
     /**
@@ -935,7 +936,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Existing on-device photo pipeline; the original gallery item is never modified. */
     fun isFrameInterpolationReady(): Boolean {
         val model = modelManager.modelFor(ModelTask.FRAME_INTERPOLATION) ?: return false
-        return model.inputShapes.size >= 2 &&
+        return model.inputShapes.size == 2 &&
             model.inputShapes[0].size >= 4 &&
             model.inputShapes[1].size >= 4 &&
             model.inputShapes[0][3] == 3 &&
