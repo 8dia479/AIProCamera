@@ -125,6 +125,7 @@ data class CameraUiState(
     val hdrEnabled: Boolean = false,
     val multiFrameSummary: String? = null,
     val realtimeProcessing: Boolean = false,
+    val focusPeaking: Boolean = false,
     val videoJobs: List<VideoJob> = emptyList(),
     val horizonLock: Boolean = false,
     val horizonRollDegrees: Float = 0f,
@@ -359,7 +360,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun attachPreview(texture: SurfaceTexture, width: Int, height: Int) {
         previewTextureRef = texture
         previewViewSize = width to height
-        if (_ui.value.realtimeProcessing) {
+        if (_ui.value.realtimeProcessing || _ui.value.focusPeaking) {
             startLiveProcessor(texture, width, height)
         } else {
             controller.attachPreviewTexture(texture, width, height)
@@ -385,7 +386,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun onHostResume() {
         val texture = previewTextureRef ?: return // TextureView will call attachPreview when recreated.
         val (width, height) = previewViewSize
-        if (_ui.value.realtimeProcessing) {
+        if (_ui.value.realtimeProcessing || _ui.value.focusPeaking) {
             if (liveProcessor == null) startLiveProcessor(texture, width, height)
         } else {
             controller.attachPreviewTexture(texture, width, height)
@@ -415,17 +416,55 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val (width, height) = previewViewSize
         if (enable) {
             startLiveProcessor(texture, width, height)
+        } else if (_ui.value.focusPeaking) {
+            liveProcessor?.setTone(neutralPreviewTone())
+            _ui.update { it.copy(message = "실시간 색보정 꺼짐 · 초점 피킹 오버레이는 유지") }
         } else {
             stopLiveProcessor()
             controller.attachPreviewTexture(texture, width, height)
-            _ui.update { it.copy(message = "실시간 처리 꺼짐 · 원본 미리보기") }
+            _ui.update { it.copy(message = "실시간 프리뷰 효과 꺼짐 · 기본 미리보기") }
         }
     }
+
+    /** Preview-only red edge overlay. Recording and saved frames are never modified. */
+    fun toggleFocusPeaking() {
+        val enable = !_ui.value.focusPeaking
+        _ui.update { it.copy(focusPeaking = enable) }
+        val texture = previewTextureRef ?: return
+        val (width, height) = previewViewSize
+        if (enable) {
+            if (liveProcessor == null) startLiveProcessor(texture, width, height)
+            liveProcessor?.setFocusPeaking(true)
+        } else if (_ui.value.realtimeProcessing) {
+            liveProcessor?.setFocusPeaking(false)
+        } else {
+            stopLiveProcessor()
+            controller.attachPreviewTexture(texture, width, height)
+            _ui.update { it.copy(message = "초점 피킹 꺼짐 · 기본 미리보기") }
+        }
+    }
+
+    private fun neutralPreviewTone() = VideoTone(
+        stretchLow = 0,
+        stretchHigh = 255,
+        contrast = 1f,
+        saturation = 1f,
+        sharpen = 0f,
+        denoise = 0f,
+        brightness = 0f,
+        temperature = 0f,
+        tint = 0f,
+        shadows = 0f,
+        highlights = 0f,
+        gamma = 1f,
+    )
 
     private fun startLiveProcessor(texture: android.graphics.SurfaceTexture, width: Int, height: Int) {
         stopLiveProcessor()
         val state = _ui.value
-        val tone = VideoPostProcessor.toneFor(state.purpose.name, state.nightMode)
+        val tone = if (state.realtimeProcessing) {
+            VideoPostProcessor.toneFor(state.purpose.name, state.nightMode)
+        } else neutralPreviewTone()
         val buffer = controller.activeCamera.value?.previewSize
         val processor = LivePreviewProcessor(
             viewSurface = Surface(texture),
@@ -439,10 +478,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         if (input == null) {
             processor.stop()
             controller.attachPreviewTexture(texture, width, height)
-            _ui.update { it.copy(realtimeProcessing = false, message = "실시간 GL 처리 시작 실패 · 기본 미리보기 사용") }
+            _ui.update {
+                it.copy(
+                    realtimeProcessing = false,
+                    focusPeaking = false,
+                    message = "실시간 GL 프리뷰 시작 실패 · 기본 미리보기 사용",
+                )
+            }
             return
         }
         liveProcessor = processor
+        processor.setFocusPeaking(state.focusPeaking)
         controller.attachPreviewSurface(input, width, height)
         _ui.update { it.copy(message = "실시간 프리뷰 효과 켜짐 · 녹화 원본에는 미적용") }
     }
@@ -457,7 +503,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshLiveTone() {
         val state = _ui.value
-        liveProcessor?.setTone(VideoPostProcessor.toneFor(state.purpose.name, state.nightMode))
+        liveProcessor?.setTone(
+            if (state.realtimeProcessing) VideoPostProcessor.toneFor(state.purpose.name, state.nightMode)
+            else neutralPreviewTone(),
+        )
     }
 
     // --------------------------------------------------------------- video jobs
