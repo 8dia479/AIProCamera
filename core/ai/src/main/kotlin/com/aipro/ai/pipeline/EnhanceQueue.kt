@@ -27,6 +27,18 @@ interface CaptureSource {
     fun loadBitmap(uri: String, maxDimension: Int): Bitmap?
 }
 
+/** Region-based decoder for very large originals; each decoded bitmap is limited to one tile. */
+interface RegionCaptureSource {
+    fun openRegionReader(uri: String): RegionCaptureReader?
+}
+
+interface RegionCaptureReader : java.io.Closeable {
+    val width: Int
+    val height: Int
+    fun decodeThumbnail(maxDimension: Int): Bitmap?
+    fun decodeRegion(bounds: android.graphics.Rect): Bitmap?
+}
+
 /** Persists the enhanced copy and records it. Implemented by the app layer. */
 interface EnhancedDestination {
     fun saveEnhanced(bitmap: Bitmap, record: CaptureRecord, result: EnhancementResult): String?
