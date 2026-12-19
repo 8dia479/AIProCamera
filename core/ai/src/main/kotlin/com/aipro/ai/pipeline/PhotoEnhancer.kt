@@ -141,8 +141,32 @@ class PhotoEnhancer(
         )
     }
 
+    /**
+     * Runs a two-input local inpainting model. The mask is grayscale: white pixels identify the
+     * region to replace, black pixels are preserved. A compatible model is user-installed.
+     */
+    fun eraseObjects(
+        source: Bitmap,
+        mask: Bitmap,
+        threads: Int = 4,
+        backend: AccelerationBackend = AccelerationBackend.CPU_XNNPACK,
+    ): Bitmap? {
+        val manifest = models.modelFor(ModelTask.OBJECT_REMOVAL) ?: return null
+        if (manifest.inputShapes.size < 2) {
+            AiproLog.w(TAG, "object-removal model needs image+mask input tensors")
+            return null
+        }
+        return runModel(ModelTask.OBJECT_REMOVAL, source, threads, backend, mask)
+    }
+
     /** Runs an installed image model on NPU, then GPU, then CPU. */
-    private fun runModel(task: ModelTask, bitmap: Bitmap, threads: Int, backend: AccelerationBackend): Bitmap? {
+    private fun runModel(
+        task: ModelTask,
+        bitmap: Bitmap,
+        threads: Int,
+        backend: AccelerationBackend,
+        maskBitmap: Bitmap? = null,
+    ): Bitmap? {
         val manifest = models.modelFor(task) ?: return null
         val file = models.fileFor(manifest)
         if (!file.isFile) return null
@@ -154,6 +178,7 @@ class PhotoEnhancer(
             preferNpu = backend == AccelerationBackend.NPU_QNN,
             preferGpu = backend != AccelerationBackend.CPU_XNNPACK,
             threads = threads,
+            maskBitmap = maskBitmap,
         ) ?: return null
         AiproLog.i(TAG, "model ${manifest.displayName}: ${result.accelerator.name}")
         return result.bitmap
