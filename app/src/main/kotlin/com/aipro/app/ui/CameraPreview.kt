@@ -68,13 +68,14 @@ fun CameraPreview(
         val viewport = if (fillViewport) maxWidth to maxHeight
         else fitInside(maxWidth, maxHeight, effectiveDisplayAspect)
 
-        applier.transform = { view ->
+        applier.transform = { view, roll ->
             applyViewTransform(
                 view = view,
                 geometry = latestGeometry,
                 displayRotationDegrees = displayRotationDegrees,
                 offset = latestOffset,
                 mirrored = latestGeometry?.mirrored == true,
+                rollDegrees = roll,
             )
         }
 
@@ -103,13 +104,13 @@ fun CameraPreview(
                         }
                         addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                             textureView = view as TextureView
-                            applier.transform?.invoke(view)
+                            applier.transform?.invoke(view, applier.rollDegrees)
                         }
                     }
                 },
                 update = { view ->
                     textureView = view
-                    applier.transform?.invoke(view)
+                    applier.transform?.invoke(view, applier.rollDegrees)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -126,33 +127,9 @@ fun CameraPreview(
                 rollDegrees,
             ) {
                 val view = textureView ?: return@LaunchedEffect
-                applier.transform?.invoke(view)
                 val applyRoll: (Float) -> Unit = { roll ->
-                    val current = latestGeometry
-                    val mirrored = current?.mirrored == true
-                    val baseRotation = (current?.rotationDegrees ?: 0) + (latestOffset ?: 0)
-                    val leveling = PreviewMath.levelingRotation(roll, mirrored)
-                    val normalScale = PreviewMath.coverScale(
-                        current?.bufferWidth?.toFloat() ?: view.width.toFloat(),
-                        current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
-                        view.width.toFloat(),
-                        view.height.toFloat(),
-                        baseRotation.toFloat(),
-                    )
-                    // Keep framing independent of the live roll angle; recomputing the cover
-                    // scale for every sensor sample makes the preview visibly zoom in and out.
-                    val stableScale = PreviewMath.horizonStableCoverScale(
-                        current?.bufferWidth?.toFloat() ?: view.width.toFloat(),
-                        current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
-                        view.width.toFloat(),
-                        view.height.toFloat(),
-                        baseRotation.toFloat(),
-                        leveling,
-                    )
-                    val fillScale = (stableScale / normalScale.coerceAtLeast(0.001f)).coerceIn(1f, 2.5f)
-                    view.rotation = leveling
-                    view.scaleX = (if (mirrored) -1f else 1f) * fillScale
-                    view.scaleY = fillScale
+                    applier.rollDegrees = roll
+                    applier.transform?.invoke(view, roll)
                 }
                 if (rollDegrees == null) {
                     applyRoll(0f)
@@ -166,7 +143,8 @@ fun CameraPreview(
 
 /** Holds the latest transform lambda so layout callbacks use current camera geometry. */
 internal class TransformApplier {
-    var transform: ((TextureView) -> Unit)? = null
+    var rollDegrees: Float = 0f
+    var transform: ((TextureView, Float) -> Unit)? = null
 }
 
 /**
@@ -180,6 +158,7 @@ internal fun applyViewTransform(
     displayRotationDegrees: Int,
     offset: Int? = null,
     mirrored: Boolean = false,
+    rollDegrees: Float = 0f,
 ) {
     val viewWidth = view.width.toFloat()
     val viewHeight = view.height.toFloat()
@@ -233,10 +212,13 @@ internal fun applyViewTransform(
     }
     // Display#getRotation is counter-clockwise. Manual correction is an extra clockwise turn.
     matrix.postRotate((-displayRotationDegrees + correction).toFloat(), centerX, centerY)
+    // Rotate the camera texture inside the fixed TextureView bounds. Never rotate/scale the View
+    // itself: that changes its measured bounding box and causes visible zoom pumping.
+    matrix.postRotate(PreviewMath.levelingRotation(rollDegrees, mirrored), centerX, centerY)
     view.setTransform(matrix)
 
-    // Keep the base sensor/display transform inside the texture matrix. View properties are reserved
-    // for front-camera mirroring and the live horizon-lock roll.
+    // Keep all orientation transforms inside the texture matrix. View properties are reserved
+    // only for front-camera mirroring; the measured preview viewport never rotates or resizes.
     view.rotation = 0f
     view.scaleX = if (mirrored) -1f else 1f
     view.scaleY = 1f
