@@ -471,6 +471,9 @@ class CameraController(context: Context) {
             _state.value = EngineState.Error("카메라 $id 정보를 읽을 수 없습니다")
             return@withLock
         }
+        if (selectedStillFormat == StillFormat.HEIF && caps.heifSizes.isEmpty()) {
+            selectedStillFormat = StillFormat.JPEG
+        }
         characteristics = manager.getCameraCharacteristics(id)
         cameraId = id
         _state.value = EngineState.Opening(id)
@@ -625,7 +628,11 @@ class CameraController(context: Context) {
     }
 
     private fun imageFormatForStillFormat(): Int =
-        if (selectedStillFormat == StillFormat.HEIF) ImageFormat.HEIC else ImageFormat.JPEG
+        if (mode == CaptureMode.PHOTO && selectedStillFormat == StillFormat.HEIF) {
+            ImageFormat.HEIC
+        } else {
+            ImageFormat.JPEG
+        }
 
     /** Sets the framing ratio. Re-selects the JPEG stream size; the caller must reopen the session. */
     fun setAspectRatio(option: AspectRatioOption): Boolean {
