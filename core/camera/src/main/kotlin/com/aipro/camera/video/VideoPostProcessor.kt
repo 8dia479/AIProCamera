@@ -58,6 +58,11 @@ class VideoPostProcessor(
             if (info.durationUs <= 0L) {
                 return@withContext Result.failure(IllegalStateException("길이를 알 수 없는 비디오입니다"))
             }
+            if (info.isHdr) {
+                return@withContext Result.failure(
+                    IllegalStateException("HDR10/PQ/HLG 원본은 SDR 전용 GL 후처리에서 제외됩니다. HDR 원본을 보존하세요."),
+                )
+            }
             if (job.slowMotionSpeed < 0.999f && frameInterpolator == null) {
                 return@withContext Result.failure(
                     IllegalStateException("AI 프레임 보간 모델이 준비되지 않아 슬로모션을 실행할 수 없습니다"),
@@ -195,8 +200,11 @@ class VideoPostProcessor(
                     // Read all tracks of this part in timestamp order.
                     val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
                     while (true) {
+                        buffer.clear()
                         val size = extractor.readSampleData(buffer, 0)
                         if (size < 0) break
+                        buffer.position(0)
+                        buffer.limit(size)
                         val inTrack = extractor.sampleTrackIndex
                         val outTrack = partTracks.firstOrNull { it.first == inTrack }?.second
                         if (outTrack != null) {
