@@ -89,7 +89,7 @@ class PhotoEnhancer(
         // 4) Optional upscaling --------------------------------------------------
         if (plan.upscaleFactor > 1) {
             val srModel = models.modelFor(ModelTask.SUPER_RESOLUTION)
-            val srResult = srModel?.let { runModel(ModelTask.SUPER_RESOLUTION, current, threads, backend) }
+            val srResult = srModel?.let { runModel(ModelTask.SUPER_RESOLUTION, current, threads, backend, maxOutputScale = plan.upscaleFactor) }
             if (srResult != null && srResult.width > current.width) {
                 current.recycle()
                 current = srResult
@@ -170,6 +170,7 @@ class PhotoEnhancer(
         threads: Int,
         backend: AccelerationBackend,
         maskBitmap: Bitmap? = null,
+        maxOutputScale: Int? = null,
     ): Bitmap? {
         val manifest = models.modelFor(task) ?: return null
         val file = models.fileFor(manifest)
@@ -183,6 +184,7 @@ class PhotoEnhancer(
             preferGpu = backend != AccelerationBackend.CPU_XNNPACK,
             threads = threads,
             maskBitmap = maskBitmap,
+            maxOutputScale = maxOutputScale,
         ) ?: return null
         AiproLog.i(TAG, "model ${manifest.displayName}: ${result.accelerator.name}")
         return result.bitmap
