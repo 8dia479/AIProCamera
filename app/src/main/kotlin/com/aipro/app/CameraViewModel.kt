@@ -963,6 +963,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(message = "사진 보정 대기열에 추가됨 · 원본 보존") }
             }
             GalleryMediaType.VIDEO -> {
+                if (videoScheduler.isHdrSource(item.uri)) {
+                    _ui.update { it.copy(message = "HDR10/HLG 영상 감지 · 현재 SDR 후처리 경로는 건너뛰고 HDR 원본을 보존했어.") }
+                    return
+                }
                 videoScheduler.enqueue(
                     sourceUri = item.uri,
                     purpose = _ui.value.purpose.name,
@@ -1320,8 +1324,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 controller.stopRecording(sink)
                     .onSuccess { outcome ->
                         val state = _ui.value
-                        // The original is already closed and safe; the enhanced variant is queued.
-                        val job = videoScheduler.enqueue(
+                        // The current GL post processor is SDR-only. Preserve HDR/Flat masters rather
+                        // than silently converting them through an SDR shader and losing metadata.
+                        val preserveMaster = state.videoHdr10PlusEnabled ||
+                            state.videoFlatLogEnabled ||
+                            outcome.codec.contains("HDR", ignoreCase = true)
+                        val job = if (preserveMaster) null else videoScheduler.enqueue(
                             sourceUri = outcome.uri,
                             purpose = state.purpose.name,
                             nightMode = state.nightMode,
@@ -1333,8 +1341,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         _ui.update {
                             it.copy(
                                 lastVideo = outcome,
-                                message = "동영상 저장 · ${outcome.width}×${outcome.height} ${outcome.codec} · " +
-                                    "${outcome.durationMs / 1000}s · 후처리 대기(${job.id.take(6)})",
+                                message = if (job == null) {
+                                    "동영상 원본 보존 · ${outcome.width}×${outcome.height} ${outcome.codec} · " +
+                                        "${outcome.durationMs / 1000}s · HDR/LOG 마스터의 SDR 후처리는 건너뜀"
+                                } else {
+                                    "동영상 저장 · ${outcome.width}×${outcome.height} ${outcome.codec} · " +
+                                        "${outcome.durationMs / 1000}s · 후처리 대기(${job.id.take(6)})"
+                                },
                             )
                         }
                     }
