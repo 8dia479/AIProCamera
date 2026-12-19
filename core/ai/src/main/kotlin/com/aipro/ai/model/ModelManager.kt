@@ -56,6 +56,7 @@ class ModelManager(private val context: Context) {
             sha256 = sha256(target),
             sizeBytes = target.length(),
             inputShape = probe.inputShape,
+            inputShapes = probe.inputShapes,
             outputShape = probe.outputShape,
             dataType = probe.dataType,
             inputScale = probe.inputScale,
@@ -96,6 +97,7 @@ class ModelManager(private val context: Context) {
     internal data class ShapeProbe(
         val loaded: Boolean,
         val inputShape: List<Int>,
+        val inputShapes: List<List<Int>>,
         val outputShape: List<Int>,
         val dataType: String,
         val inputScale: Float,
@@ -117,6 +119,7 @@ class ModelManager(private val context: Context) {
             ShapeProbe(
                 loaded = true,
                 inputShape = engine.inputShape,
+                inputShapes = engine.inputShapes,
                 outputShape = engine.outputShape,
                 dataType = engine.inputDataType,
                 inputScale = 0f,
@@ -128,7 +131,7 @@ class ModelManager(private val context: Context) {
         }
     }.getOrElse { error ->
         AiproLog.w("ModelManager", "model could not be loaded", error)
-        ShapeProbe(false, emptyList(), emptyList(), "unknown", 0f, 0, 0f, 0, error.message)
+        ShapeProbe(false, emptyList(), emptyList(), emptyList(), "unknown", 0f, 0, 0f, 0, error.message)
     }
 
     private fun sha256(file: File): String {
