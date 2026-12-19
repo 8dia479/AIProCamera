@@ -63,6 +63,9 @@ internal class VideoSegmentEncoder(
         var egl: EglCore? = null
         var eglSurface: android.opengl.EGLSurface? = null
         var program: ToneShaderProgram? = null
+        var audioExtractor: MediaExtractor? = null
+        var audioTrackIndex = -1
+        var audioMuxerTrack = -1
 
         return try {
             videoExtractor.setDataSource(context, sourceUri, null)
@@ -106,8 +109,29 @@ internal class VideoSegmentEncoder(
             program = shader
             if (!shader.compile()) throw IllegalStateException("톤 셰이더 컴파일 실패")
 
+            require(slowMotionSpeed >= 0.999f || frameInterpolator != null) {
+                "AI 프레임 보간 모델이 없어 슬로모션을 처리할 수 없습니다"
+            }
+            if (slowMotionSpeed < 0.999f && width.toLong() * height > MAX_AI_SLOW_MOTION_PIXELS) {
+                throw IllegalStateException("AI 슬로모션은 현재 FHD 이하 영상만 지원합니다")
+            }
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer.setOrientationHint(((rotationDegrees % 360) + 360) % 360)
+
+            // MediaMuxer requires all tracks to be added before start(). Register audio before
+            // transcode starts the muxer; slow-motion output is intentionally silent to avoid
+            // stretching the original audio into a pitch-shifted track.
+            if (slowMotionSpeed >= 0.999f) {
+                audioExtractor = MediaExtractor().also { extractor ->
+                    extractor.setDataSource(context, sourceUri, null)
+                    audioTrackIndex = findTrack(extractor, "audio/") ?: -1
+                    if (audioTrackIndex >= 0) {
+                        audioMuxerTrack = muxer.addTrack(extractor.getTrackFormat(audioTrackIndex))
+                        extractor.selectTrack(audioTrackIndex)
+                        extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    }
+                }
+            }
 
             val stats = transcode(
                 videoExtractor = videoExtractor,
@@ -124,7 +148,9 @@ internal class VideoSegmentEncoder(
                 endUs = endUs,
             )
 
-            val audioCopied = copyAudio(startUs, endUs, muxer)
+            val audioCopied = if (audioExtractor != null && audioTrackIndex >= 0 && audioMuxerTrack >= 0) {
+                copyAudio(audioExtractor!!, audioTrackIndex, audioMuxerTrack, startUs, endUs, muxer)
+            } else false
             muxer.stop()
             stats.copy(audioCopied = audioCopied)
         } finally {
@@ -137,6 +163,7 @@ internal class VideoSegmentEncoder(
             runCatching { decoder?.release() }
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }
+            runCatching { audioExtractor?.release() }
             runCatching { videoExtractor.release() }
         }
     }
@@ -163,6 +190,8 @@ internal class VideoSegmentEncoder(
         var inputDone = false
         var decoderDone = false
         var encoderDone = false
+        var previousSourceFrame: android.graphics.Bitmap? = null
+        var previousSourceTimeUs = startUs
         val filter = HorizonFilter()
         val frameAspect = width.toFloat() / height.coerceAtLeast(1)
         val texelX = 1f / width.toFloat()
@@ -201,28 +230,88 @@ internal class VideoSegmentEncoder(
                         GLES20.glViewport(0, 0, width, height)
                         GLES20.glClearColor(0f, 0f, 0f, 1f)
                         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                        // Interpolate the phone roll at this frame's presentation timestamp.
-                        // The encoder viewport stays width×height for every frame, so only the
-                        // inscribed crop changes; the output aspect ratio cannot wobble with tilt.
-                        val rollDegrees = rollAt(ptsUs)
-                        val rollRadians = Math.toRadians(rollDegrees.toDouble()).toFloat()
-                        val fillZoom = filter.fillZoom(rollRadians, frameAspect)
-                        shader.draw(
-                            textureId = outputSurface.textureId,
-                            texMatrix = texMatrix,
-                            tone = tone,
-                            rollRadians = rollRadians,
-                            zoom = fillZoom,
-                            texelWidth = texelX,
-                            texelHeight = texelY,
-                            aspect = frameAspect,
-                        )
-                        egl.setPresentationTime(eglSurface, (ptsUs - startUs) * 1_000L)
-                        if (!egl.swapBuffers(eglSurface)) {
-                            AiproLog.e(TAG, "swapBuffers 실패")
-                            break
+                        if (slowMotionSpeed >= 0.999f) {
+                            // Normal-speed SDR transcode: one output frame per source frame.
+                            val rollRadians = Math.toRadians(rollAt(ptsUs).toDouble()).toFloat()
+                            val fillZoom = filter.fillZoom(rollRadians, frameAspect)
+                            shader.draw(
+                                textureId = outputSurface.textureId,
+                                texMatrix = texMatrix,
+                                tone = tone,
+                                rollRadians = rollRadians,
+                                zoom = fillZoom,
+                                texelWidth = texelX,
+                                texelHeight = texelY,
+                                aspect = frameAspect,
+                            )
+                            egl.setPresentationTime(eglSurface, (ptsUs - startUs) * 1_000L)
+                            if (!egl.swapBuffers(eglSurface)) {
+                                AiproLog.e(TAG, "swapBuffers 실패")
+                                break
+                            }
+                            ++frames
+                        } else {
+                            // Read an untone-mapped source frame from the GL surface, then generate
+                            // temporal midpoints with the installed two-frame local AI model.
+                            val sourceFrame = readSourceFrame(
+                                shader = shader,
+                                textureId = outputSurface.textureId,
+                                texMatrix = texMatrix,
+                                width = width,
+                                height = height,
+                                aspect = frameAspect,
+                                texelWidth = texelX,
+                                texelHeight = texelY,
+                            )
+                            val previous = previousSourceFrame
+                            if (previous == null) {
+                                drawSlowMotionOutputFrame(
+                                    bitmap = sourceFrame,
+                                    sourceTimeUs = ptsUs,
+                                    startUs = startUs,
+                                    speed = slowMotionSpeed,
+                                    shader = shader,
+                                    egl = egl,
+                                    eglSurface = eglSurface,
+                                    filter = filter,
+                                    frameAspect = frameAspect,
+                                    texelX = texelX,
+                                    texelY = texelY,
+                                )
+                                ++frames
+                            } else {
+                                val intervalSteps = (1f / slowMotionSpeed).roundToInt().coerceIn(2, 20)
+                                val sourceSpanUs = (ptsUs - previousSourceTimeUs).coerceAtLeast(1L)
+                                for (step in 1..intervalSteps) {
+                                    val fraction = step.toFloat() / intervalSteps.toFloat()
+                                    val frame = if (step == intervalSteps) {
+                                        sourceFrame
+                                    } else {
+                                        frameInterpolator?.invoke(previous, sourceFrame, fraction)
+                                            ?: throw IllegalStateException("AI 프레임 보간 모델 추론 실패")
+                                    }
+                                    val sampleTimeUs = previousSourceTimeUs + (sourceSpanUs * fraction).toLong()
+                                    drawSlowMotionOutputFrame(
+                                        bitmap = frame,
+                                        sourceTimeUs = sampleTimeUs,
+                                        startUs = startUs,
+                                        speed = slowMotionSpeed,
+                                        shader = shader,
+                                        egl = egl,
+                                        eglSurface = eglSurface,
+                                        filter = filter,
+                                        frameAspect = frameAspect,
+                                        texelX = texelX,
+                                        texelY = texelY,
+                                    )
+                                    ++frames
+                                    if (frame !== sourceFrame) frame.recycle()
+                                }
+                                previous.recycle()
+                            }
+                            previousSourceFrame = sourceFrame
+                            previousSourceTimeUs = ptsUs
                         }
-                        ++frames
                     }
                     if (eos) decoderDone = true
                     if (ptsUs >= endUs && bufferInfo.size > 0) decoderDone = true
@@ -256,36 +345,34 @@ internal class VideoSegmentEncoder(
                 }
             }
         }
+        previousSourceFrame?.recycle()
         return SegmentResult(frames = frames, startUs = startUs, endUs = endUs, usedGl = true, audioCopied = false)
     }
 
-    /** Copies the audio track sample-for-sample (no decode/encode) for this segment's time window. */
-    private fun copyAudio(startUs: Long, endUs: Long, muxer: MediaMuxer): Boolean = runCatching {
-        val extractor = MediaExtractor()
-        try {
-            extractor.setDataSource(context, sourceUri, null)
-            val audioTrackIndex = findTrack(extractor, "audio/") ?: return false
-            extractor.selectTrack(audioTrackIndex)
-            val format = extractor.getTrackFormat(audioTrackIndex)
-            val outTrack = muxer.addTrack(format)
-            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            val info = MediaCodec.BufferInfo()
-            val buffer = ByteBuffer.allocate(256 * 1024)
-            while (true) {
-                val size = extractor.readSampleData(buffer, 0)
-                if (size < 0) break
-                val pts = extractor.sampleTime
-                if (pts >= endUs) break
-                if (pts >= startUs) {
-                    info.set(0, size, (pts - startUs).coerceAtLeast(0L), extractor.sampleFlags)
-                    muxer.writeSampleData(outTrack, buffer, info)
-                }
-                extractor.advance()
+    /** Copies the pre-registered audio track sample-for-sample; no track may be added after muxer.start(). */
+    private fun copyAudio(
+        extractor: MediaExtractor,
+        audioTrackIndex: Int,
+        outputTrack: Int,
+        startUs: Long,
+        endUs: Long,
+        muxer: MediaMuxer,
+    ): Boolean = runCatching {
+        val info = MediaCodec.BufferInfo()
+        val buffer = ByteBuffer.allocate(256 * 1024)
+        while (true) {
+            buffer.clear()
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) break
+            val pts = extractor.sampleTime
+            if (pts >= endUs) break
+            if (pts >= startUs) {
+                info.set(0, size, (pts - startUs).coerceAtLeast(0L), extractor.sampleFlags)
+                muxer.writeSampleData(outputTrack, buffer, info)
             }
-            true
-        } finally {
-            extractor.release()
+            extractor.advance()
         }
+        true
     }.onFailure { AiproLog.e(TAG, "오디오 복사 실패", it) }.getOrDefault(false)
 
     private fun encoderFormat(mime: String, width: Int, height: Int): MediaFormat {
