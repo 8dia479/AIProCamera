@@ -142,6 +142,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val videoScheduler = VideoEnhanceScheduler(app)
 
     private val horizonController = HorizonLockController(app)
+    private var actionModeOwnsHorizonLock = false
     private val recordingHorizonSamples = mutableListOf<HorizonSample>()
     private var lastHorizonSampleUs = 0L
     @Volatile private var recordingSensorStartNanos = 0L
@@ -451,6 +452,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(horizonLock = false, horizonStatus = "꺼짐", horizonRollDegrees = 0f) }
             controller.setHorizonRoll(0f)
             controller.setHorizonLockEnabled(false)
+            actionModeOwnsHorizonLock = false
         }
     }
 
@@ -573,11 +575,28 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleActionMode() {
         val enable = !_ui.value.actionMode
         controller.setActionMode(enable)
+        if (enable && _ui.value.mode == CaptureMode.VIDEO && !_ui.value.horizonLock && horizonController.isSupported) {
+            val started = runCatching { horizonController.start() }.getOrDefault(false)
+            if (started) {
+                actionModeOwnsHorizonLock = true
+                lockedDisplayRotation = _ui.value.displayRotationDegrees
+                controller.setHorizonLockEnabled(true)
+                controller.setHorizonRoll(horizonController.rollDegrees.value)
+                _ui.update { it.copy(horizonLock = true, horizonSupported = true, horizonStatus = horizonController.statusLabel()) }
+            }
+        } else if (!enable && actionModeOwnsHorizonLock) {
+            actionModeOwnsHorizonLock = false
+            runCatching { horizonController.stop() }
+            controller.setHorizonLockEnabled(false)
+            controller.setHorizonRoll(0f)
+            _ui.update { it.copy(horizonLock = false, horizonRollDegrees = 0f, horizonStatus = "꺼짐") }
+        }
         _ui.update {
             it.copy(
                 actionMode = enable,
                 message = if (enable) {
-                    "액션 모드 켜짐 · 지원되는 EIS/OIS + 1.25배 안정화 크롭"
+                    if (it.horizonLock) "액션 모드 켜짐 · EIS/OIS + 수평 잠금(저장 후 안정화 영상 생성)"
+                    else "액션 모드 켜짐 · 지원되는 EIS/OIS + 1.25배 안정화 크롭"
                 } else {
                     "액션 모드 꺼짐"
                 },
