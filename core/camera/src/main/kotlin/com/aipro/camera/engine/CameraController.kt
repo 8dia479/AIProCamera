@@ -877,12 +877,12 @@ class CameraController(context: Context) {
     }
 
     private fun ensureReaders(caps: CameraCapabilities, characteristics: CameraCharacteristics) {
-        // The JPEG reader *is* the capture stream: its size decides the resolution the HAL delivers.
-        // It used to be reused across ratio changes, so a 16:9 plan captured a 4:3 buffer and the
-        // saved file ignored the selected ratio entirely.
+        // The selected still ImageReader format and size define the actual HAL output stream.
+        val outputImageFormat = imageFormatForStillFormat()
         val sameLens = readersCameraId == caps.cameraId &&
             jpegReader?.width == stillSize.width &&
             jpegReader?.height == stillSize.height &&
+            stillReaderImageFormat == outputImageFormat &&
             analysisReader != null
         if (sameLens) {
             rawReader?.close()
@@ -891,8 +891,9 @@ class CameraController(context: Context) {
         }
         jpegReader?.close()
         analysisReader?.close()
-        jpegReader = android.media.ImageReader.newInstance(stillSize.width, stillSize.height, ImageFormat.JPEG, 2)
+        jpegReader = android.media.ImageReader.newInstance(stillSize.width, stillSize.height, outputImageFormat, 2)
             .also { reader -> reader.setOnImageAvailableListener({ onStillJpegAvailable() }, handler) }
+        stillReaderImageFormat = outputImageFormat
 
         val analysisSize = pickAnalysisSize(caps)
         analysisReader = android.media.ImageReader.newInstance(
