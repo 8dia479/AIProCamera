@@ -23,6 +23,7 @@ import com.aipro.camera.video.LivePreviewProcessor
 import com.aipro.camera.video.VideoJob
 import com.aipro.camera.video.HorizonSample
 import com.aipro.camera.video.VideoPostProcessor
+import com.aipro.camera.video.VideoTone
 import com.aipro.camera.stabilizer.HorizonLockController
 import com.aipro.app.video.VideoEnhanceScheduler
 import android.view.Surface
@@ -661,8 +662,78 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         return result.sortedByDescending { it.dateAddedSeconds }
     }
 
+    /** Manual SDR photo grade; saves a separate copy and leaves the original untouched. */
+    fun saveManualPhotoColor(
+        item: GalleryItem,
+        brightness: Float,
+        contrast: Float,
+        saturation: Float,
+        temperature: Float,
+    ) {
+        if (item.type != GalleryMediaType.PHOTO) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val source = captureSource.loadBitmap(item.uri, maxDimension = 4096)
+            if (source == null) {
+                withContext(Dispatchers.Main) { _ui.update { it.copy(message = "사진을 읽을 수 없습니다") } }
+                return@launch
+            }
+            var output: android.graphics.Bitmap? = null
+            try {
+                output = android.graphics.Bitmap.createBitmap(
+                    source.width, source.height, android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                val matrix = android.graphics.ColorMatrix().apply {
+                    setSaturation(saturation.coerceIn(0f, 2f))
+                    postConcat(
+                        android.graphics.ColorMatrix(
+                            floatArrayOf(
+                                contrast, 0f, 0f, 0f, brightness * 255f,
+                                0f, contrast, 0f, 0f, brightness * 255f,
+                                0f, 0f, contrast, 0f, brightness * 255f,
+                                0f, 0f, 0f, 1f, 0f,
+                            ),
+                        ),
+                    )
+                    val warm = temperature.coerceIn(-1f, 1f) * 0.12f
+                    postConcat(
+                        android.graphics.ColorMatrix(
+                            floatArrayOf(
+                                1f + warm, 0f, 0f, 0f, 0f,
+                                0f, 1f, 0f, 0f, 0f,
+                                0f, 0f, 1f - warm, 0f, 0f,
+                                0f, 0f, 0f, 1f, 0f,
+                            ),
+                        ),
+                    )
+                }
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+                }
+                android.graphics.Canvas(output!!).drawBitmap(source, 0f, 0f, paint)
+                val target = sink.createImageTarget("image/jpeg", CameraController.ENHANCED_IMAGE_DIR, "jpg")
+                target.outputStream.use { stream ->
+                    check(output!!.compress(android.graphics.Bitmap.CompressFormat.JPEG, 97, stream)) {
+                        "JPEG 인코딩 실패"
+                    }
+                }
+                target.close()
+                withContext(Dispatchers.Main) {
+                    _ui.update { it.copy(message = "수동 색상 보정 저장 완료 · 원본 보존", galleryItems = queryAppGallery()) }
+                }
+            } catch (error: Throwable) {
+                AiproLog.e("Gallery", "manual photo color correction failed", error)
+                withContext(Dispatchers.Main) {
+                    _ui.update { it.copy(message = "사진 보정 실패: ${error.message}") }
+                }
+            } finally {
+                source.recycle()
+                output?.recycle()
+            }
+        }
+    }
+
     /** Existing on-device photo pipeline; the original gallery item is never modified. */
-    fun enhanceGalleryItem(item: GalleryItem) {
+    fun enhanceGalleryItem(item: GalleryItem, videoTone: VideoTone? = null) {
         when (item.type) {
             GalleryMediaType.PHOTO -> {
                 val record = CaptureRecord(
@@ -696,7 +767,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     sourceUri = item.uri,
                     purpose = _ui.value.purpose.name,
                     nightMode = false,
-                    tone = VideoPostProcessor.toneFor(_ui.value.purpose.name, false),
+                    tone = videoTone ?: VideoPostProcessor.toneFor(_ui.value.purpose.name, false),
                 )
                 refreshVideoJobs()
                 _ui.update { it.copy(message = "동영상 색상·선명도 후처리 대기열에 추가됨 · 원본 보존") }
