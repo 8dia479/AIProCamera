@@ -35,6 +35,7 @@ class VideoEnhanceScheduler(private val context: Context) {
         slowMotionSpeed: Float = 1.0f,
         aiUpscale2x: Boolean = false,
         aiDeblur: Boolean = false,
+        aiAutoTone: Boolean = false,
     ): VideoJob {
         val job = VideoJob(
             id = UUID.randomUUID().toString(),
@@ -46,6 +47,7 @@ class VideoEnhanceScheduler(private val context: Context) {
             slowMotionSpeed = slowMotionSpeed.coerceIn(0.05f, 1.0f),
             aiUpscale2x = aiUpscale2x,
             aiDeblur = aiDeblur,
+            aiAutoTone = aiAutoTone,
             horizonRollDegrees = horizonRollDegrees,
             horizonSamples = horizonSamples,
             status = VideoJobStatus.PENDING,
