@@ -801,6 +801,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 액션 모드: 플랫폼 EIS/OIS + 디지털 크롭으로 흔들림을 줄인다 (동영상 전용). */
     fun toggleActionMode() {
+        // Changing Action Mode rebuilds the Camera2 request/session and must be done before REC.
+        if (_ui.value.recordingStartedAt != null) return
         val enable = !_ui.value.actionMode
         controller.setActionMode(enable)
         if (enable && _ui.value.mode == CaptureMode.VIDEO && !_ui.value.horizonLock && horizonController.isSupported) {
