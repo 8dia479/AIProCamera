@@ -35,6 +35,10 @@ class VideoPostProcessor(private val context: Context) {
         val elapsedMs: Long,
     )
 
+    /** True for HDR10/PQ/HLG inputs. The current GL transcode is SDR-only and must not flatten them. */
+    fun isHdrSource(uri: String): Boolean =
+        VideoSegmentEncoder.probe(context, Uri.parse(uri))?.isHdr == true
+
     /** Encodes every missing segment, checkpointing after each one. Returns the updated job. */
     suspend fun process(
         job: VideoJob,
