@@ -469,6 +469,7 @@ private fun ModeRow(state: CameraUiState, vm: CameraViewModel) {
             ModeItem("액션", state.actionMode) { vm.toggleActionMode() }
             ModeItem("프리뷰 효과", state.realtimeProcessing) { vm.toggleRealtimeProcessing() }
         }
+        ModeItem("초점 피킹", state.focusPeaking) { vm.toggleFocusPeaking() }
         // Available in both modes: the preview and stills are leveled, video gets a leveled copy.
         ModeItem("수평잠금", state.horizonLock) { vm.toggleHorizonLock() }
     }
