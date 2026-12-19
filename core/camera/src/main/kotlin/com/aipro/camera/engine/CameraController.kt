@@ -233,6 +233,8 @@ class CameraController(context: Context) {
     private var pendingYuvFrame: kotlinx.coroutines.CompletableDeferred<YuvFrame>? = null
     private var stillSize: Size = Size(4000, 3000)
     @Volatile private var preferredStillSize: SizeInfo? = null
+    /** True when the selected JPEG exists only in Camera2's maximum-resolution pixel mode. */
+    @Volatile private var maximumResolutionPhotoSelected: Boolean = false
 
     private var mode: CaptureMode = CaptureMode.PHOTO
     private var manual = ManualSettings()
@@ -501,6 +503,9 @@ class CameraController(context: Context) {
      * and the framing ratio is applied when the JPEG is written (and by the preview clip box).
      */
     private fun alignStillToPreview(caps: CameraCapabilities) {
+        // Maximum-resolution JPEG outputs are configured in a dedicated still-only session.
+        // Do not silently replace them with a lower-resolution default-mode stream.
+        if (maximumResolutionPhotoSelected) return
         if (previewSize.width <= 0 || stillSize.width <= 0) return
         val preview = previewSize.width.toFloat() / previewSize.height
         val still = stillSize.width.toFloat() / stillSize.height
@@ -515,16 +520,17 @@ class CameraController(context: Context) {
         stillSize = Size(plan.streamSize.width, plan.streamSize.height)
     }
 
-    /** JPEG sizes the current camera can deliver at the selected aspect, capped at the stable 12.5 MP path. */
+    /** Standard JPEG sizes plus explicitly advertised maximum-resolution pixel-mode JPEGs. */
     fun photoResolutionOptions(): List<SizeInfo> {
         val caps = cameraId?.let { capabilities(it) } ?: return emptyList()
-        return caps.jpegSizes.ifEmpty { caps.yuvSizes }
-            .filter { size ->
-                val pixels = size.width.toLong() * size.height
-                pixels <= MAX_STILL_PIXELS &&
-                    kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
-            }
-            .distinct()
+        val standard = (caps.jpegSizes.ifEmpty { caps.yuvSizes }).filter { size ->
+            size.width.toLong() * size.height <= MAX_STILL_PIXELS &&
+                kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+        }
+        val maximum = caps.maximumResolutionJpegSizes.filter { size ->
+            kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+        }
+        return (standard + maximum).distinct()
             .sortedByDescending { it.width.toLong() * it.height }
     }
 
@@ -532,12 +538,15 @@ class CameraController(context: Context) {
         preferredStillSize?.takeIf { it in photoResolutionOptions() }
             ?: SizeInfo(stillSize.width, stillSize.height)
 
+    fun isMaximumResolutionPhotoSelected(): Boolean = maximumResolutionPhotoSelected
+
     fun setPhotoResolution(size: SizeInfo): Boolean {
         if (size !in photoResolutionOptions()) return false
-        preferredStillSize = size
         val caps = cameraId?.let { capabilities(it) } ?: return false
+        preferredStillSize = size
         val oldStill = stillSize
         val oldPreview = previewSize
+        maximumResolutionPhotoSelected = size in caps.maximumResolutionJpegSizes
         stillSize = Size(size.width, size.height)
         previewSize = choosePreviewSize(caps, viewSize)
         alignStillToPreview(caps)
@@ -554,11 +563,22 @@ class CameraController(context: Context) {
     }
 
     private fun chooseStillSize(caps: CameraCapabilities): Size {
+        val ratioMatches: (SizeInfo) -> Boolean = { size ->
+            kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+        }
+        val maximumPreferred = preferredStillSize?.takeIf {
+            it in caps.maximumResolutionJpegSizes && ratioMatches(it)
+        }
+        if (maximumPreferred != null) {
+            maximumResolutionPhotoSelected = true
+            return Size(maximumPreferred.width, maximumPreferred.height)
+        }
+        maximumResolutionPhotoSelected = false
         val available = caps.jpegSizes.ifEmpty { caps.yuvSizes }
         val preferred = preferredStillSize?.takeIf { size ->
             size in available &&
                 size.width.toLong() * size.height <= MAX_STILL_PIXELS &&
-                kotlin.math.abs(size.width.toDouble() / size.height - stillAspect.ratio) / stillAspect.ratio <= 0.02
+                ratioMatches(size)
         }
         val chosen = preferred ?: RatioSizing.plan(available, stillAspect, maxPixels = MAX_STILL_PIXELS)?.streamSize
             ?: SizeInfo(4000, 3000)
@@ -801,7 +821,9 @@ class CameraController(context: Context) {
             }
         val surfaces = mutableListOf<Surface>()
         previewSurface?.let { surfaces += it }
-        jpegReader?.let { surfaces += it.surface }
+        if (!maximumResolutionPhotoSelected) {
+            jpegReader?.let { surfaces += it.surface }
+        }
         analysisReader?.let { surfaces += it.surface }
         multiFrameReader?.let { surfaces += it.surface }
         if (surfaces.isEmpty()) return
