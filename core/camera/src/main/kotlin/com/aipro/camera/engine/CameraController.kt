@@ -997,9 +997,16 @@ class CameraController(context: Context) {
         // Verify the exact cached instance passed to createCaptureSession().
         check(activeRecorderSurface in sessionSurfaces) { "녹화 세션에 MediaRecorder surface가 없습니다" }
         repeatingRequest = request
-        @Suppress("DEPRECATION")
-        activeSession.setRepeatingRequest(request, repeatingCallback, handler)
-        AiproLog.i(TAG, "record repeating request accepted; recorderSurfaceInSession=true")
+        if (recordingHighSpeed) {
+            val highSpeedSession = activeSession as? CameraConstrainedHighSpeedCaptureSession
+                ?: error("고속 촬영 세션이 생성되지 않았습니다")
+            val requests = highSpeedSession.createHighSpeedRequestList(request)
+            highSpeedSession.setRepeatingBurst(requests, repeatingCallback, handler)
+        } else {
+            @Suppress("DEPRECATION")
+            activeSession.setRepeatingRequest(request, repeatingCallback, handler)
+        }
+        AiproLog.i(TAG, "record repeating request accepted; recorderSurfaceInSession=true fps=$recordingFps highSpeed=$recordingHighSpeed")
     }
 
     private val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -1582,9 +1589,20 @@ class CameraController(context: Context) {
         if (device == null) return Result.failure(IllegalStateException("카메라가 준비되지 않았습니다"))
         val availableVideoSizes = videoResolutionOptions()
         val requestedVideoSize = preferredVideoSize?.takeIf { it in availableVideoSizes }
-        val selection = requestedVideoSize?.let { VideoProfileSelector.Selection(it, 30) }
-            ?: VideoProfileSelector.select(caps.videoSizes, aspect = stillAspect)
+        val requestedFps = selectedVideoFps()
+        val selection = requestedVideoSize?.let { VideoProfileSelector.Selection(it, requestedFps) }
+            ?: VideoProfileSelector.select(caps.videoSizes, targetFps = requestedFps, aspect = stillAspect)
             ?: return Result.failure(IllegalStateException("이 카메라는 MediaRecorder 출력 크기를 보고하지 않습니다"))
+        if (selection.fps !in videoFpsOptions(selection.size)) {
+            return Result.failure(IllegalStateException("${selection.size.width}×${selection.size.height}에서 ${selection.fps}fps를 지원하지 않습니다"))
+        }
+        if (selection.fps >= 120 && selection.size !in caps.highSpeedVideoSizes) {
+            return Result.failure(IllegalStateException("고속 녹화 세션에서 이 해상도를 지원하지 않습니다"))
+        }
+        recordingFps = selection.fps
+        recordingHighSpeed = selection.fps >= 120
+        val videoEncoder = preferredVideoEncoder(selection.size, selection.fps)
+        recordingCodecLabel = if (videoEncoder == MediaRecorder.VideoEncoder.HEVC) "HEVC" else "H.264"
 
         val target = runCatching { sink.createVideoTarget("video/mp4", ORIGINAL_VIDEO_DIR, "mp4") }
             .getOrElse { return Result.failure(it) }
@@ -1608,7 +1626,7 @@ class CameraController(context: Context) {
             mediaRecorder.setVideoSize(selection.size.width, selection.size.height)
             mediaRecorder.setVideoFrameRate(selection.fps)
             mediaRecorder.setVideoEncodingBitRate(VideoProfileSelector.estimateBitrate(selection.size, selection.fps))
-            mediaRecorder.setVideoEncoder(preferredVideoEncoder())
+            mediaRecorder.setVideoEncoder(videoEncoder)
             if (withAudio) {
                 mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 mediaRecorder.setAudioEncodingBitRate(192_000)
@@ -1687,15 +1705,13 @@ class CameraController(context: Context) {
         previewSurface?.let { surfaces += it }
         recorderSurface?.let { surfaces += it }
         val device = device ?: return
+        require(surfaces.size == 2) { "녹화 세션은 프리뷰와 인코더 두 출력만 사용해야 합니다" }
         sessionSurfaces.clear()
         sessionSurfaces.addAll(surfaces)
         suspendCancellableCoroutine<Unit> { cont ->
-            @Suppress("DEPRECATION")
-            device.createCaptureSession(surfaces, object : CameraCaptureSession.StateCallback() {
+            val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(newSession: CameraCaptureSession) {
                     session = newSession
-                    // A MediaRecorder surface rejects frames until start(); the repeating request is
-                    // pushed right after recorder.start() instead of here.
                     if (recorder == null) applyRepeatingRequest()
                     if (cont.isActive) cont.resume(Unit)
                 }
@@ -1703,7 +1719,17 @@ class CameraController(context: Context) {
                 override fun onConfigureFailed(failedSession: CameraCaptureSession) {
                     if (cont.isActive) cont.resumeWithException(IllegalStateException("녹화 세션 구성 실패"))
                 }
-            }, handler)
+            }
+            try {
+                @Suppress("DEPRECATION")
+                if (recordingHighSpeed) {
+                    device.createConstrainedHighSpeedCaptureSession(surfaces, callback, handler)
+                } else {
+                    device.createCaptureSession(surfaces, callback, handler)
+                }
+            } catch (error: Throwable) {
+                if (cont.isActive) cont.resumeWithException(error)
+            }
         }
     }
 
@@ -1726,6 +1752,8 @@ class CameraController(context: Context) {
         releaseRecorder(deleteFile = false)
         recordStartedAt = 0L
         mode = CaptureMode.PHOTO
+        recordingHighSpeed = false
+        recordingFps = 30
         recreateSession()
         stopResult.onFailure { error ->
             AiproLog.e(TAG, "recorder stop failed", error)
@@ -1742,7 +1770,7 @@ class CameraController(context: Context) {
                 sizeBytes = runCatching { sink.fileSize(target.uri) }.getOrDefault(0L),
                 width = size.width,
                 height = size.height,
-                codec = if (preferredVideoEncoder() == MediaRecorder.VideoEncoder.HEVC) "HEVC" else "H.264",
+                codec = recordingCodecLabel,
             ),
         )
     }
@@ -1759,10 +1787,18 @@ class CameraController(context: Context) {
         if (deleteFile) AiproLog.w(TAG, "recording discarded")
     }
 
-    private fun preferredVideoEncoder(): Int {
-        // Use the broadly supported AVC path as the stable baseline. A device may advertise
-        // HEVC encoders that are not usable by MediaRecorder for the selected camera size/profile.
-        return MediaRecorder.VideoEncoder.H264
+    /** Prefer HEVC only when an actual encoder advertises this exact size/rate pair. */
+    private fun preferredVideoEncoder(size: SizeInfo, fps: Int): Int {
+        val hevcSupported = runCatching {
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { info ->
+                info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) } &&
+                    runCatching {
+                        info.getCapabilitiesForType("video/hevc").videoCapabilities
+                            ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
+                    }.getOrDefault(false)
+            }
+        }.getOrDefault(false)
+        return if (hevcSupported) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
     }
 
     // -------------------------------------------------------------------- teardown
