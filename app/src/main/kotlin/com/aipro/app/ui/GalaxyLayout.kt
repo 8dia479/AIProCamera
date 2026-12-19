@@ -439,6 +439,33 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                 color = Color(0xFF9E9E9E),
                 modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
             )
+            if (state.mode == CaptureMode.VIDEO) {
+                Text("동영상 해상도", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                vm.videoResolutionOptions().forEach { size ->
+                    val selected = state.videoResolution == size
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { vm.setVideoResolution(size) }
+                            .padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when {
+                                size.width >= 3800 -> "4K · ${size.width}×${size.height}"
+                                size.width >= 1900 -> "FHD · ${size.width}×${size.height}"
+                                size.width >= 1200 -> "HD · ${size.width}×${size.height}"
+                                else -> "${size.width}×${size.height}"
+                            },
+                            color = if (selected) GalaxyYellow else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (selected) Text("선택됨", color = GalaxyYellow, fontSize = 10.sp)
+                    }
+                }
+            }
             AspectRatioOption.entries.forEach { option ->
                 val enabled = option in state.supportedRatios
                 Row(
