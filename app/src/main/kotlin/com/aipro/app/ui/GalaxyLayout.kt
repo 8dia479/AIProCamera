@@ -426,7 +426,7 @@ private fun VideoColorModes(state: CameraUiState, vm: CameraViewModel) {
             }
         }
         if (state.videoFlatLogSupported) {
-            ModeItem("LOG 스타일", state.videoFlatLogEnabled) {
+            ModeItem("Flat 톤", state.videoFlatLogEnabled) {
                 vm.setVideoFlatLogEnabled(!state.videoFlatLogEnabled)
             }
         }
@@ -441,7 +441,7 @@ private fun VideoColorModes(state: CameraUiState, vm: CameraViewModel) {
         )
     } else if (state.videoFlatLogEnabled) {
         Text(
-            "LOG 스타일은 제조사 네이티브 LOG가 아닌 커스텀 톤맵 커브입니다.",
+            "Flat 톤은 앱의 커스텀 톤맵이며 Samsung Log 10-bit HEVC 촬영과는 다릅니다.",
             color = Color(0xFFFFD166),
             fontSize = 9.sp,
             modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
