@@ -1113,6 +1113,17 @@ class CameraController(context: Context) {
             jpegReader?.let { builder.addTarget(it.surface) }
             if (rawTarget != null) rawReader?.let { builder.addTarget(it.surface) }
             CaptureRequestApplier.apply(builder, manual, characteristics, flashMode, cropAspect = streamAspect)
+            // Optical stabilization is the photo default when the active lens exposes OIS.
+            // Do not send the video EIS key on still captures.
+            val photoOisModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (photoOisModes?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                } else {
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                },
+            )
             if (horizonLockEnabled && manual.iso == null && manual.exposureTimeNs == null) {
                 applyHorizonFreezeExposure(builder, characteristics)
             }
