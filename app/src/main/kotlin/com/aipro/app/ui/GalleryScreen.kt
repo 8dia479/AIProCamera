@@ -112,6 +112,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
             var shadows by remember(selected.uri) { mutableFloatStateOf(0f) }
             var highlights by remember(selected.uri) { mutableFloatStateOf(0f) }
             var gamma by remember(selected.uri) { mutableFloatStateOf(1f) }
+            var slowMotionSpeed by remember(selected.uri) { mutableFloatStateOf(1.0f) }
             var eraseMode by remember(selected.uri) { mutableStateOf(false) }
             val eraseStrokes = remember(selected.uri) { mutableStateListOf<EraseMaskStroke>() }
             var eraseViewportWidth by remember(selected.uri) { mutableFloatStateOf(0f) }
@@ -134,6 +135,35 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                 fontSize = 10.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
             )
+            if (selected.type == GalleryMediaType.VIDEO) {
+                Text("스무스 슬로모션", color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    listOf(1.0f, 0.5f, 0.25f, 0.1f, 0.05f).forEach { speed ->
+                        Text(
+                            if (speed == 1f) "1×" else "${speed}×",
+                            color = if (slowMotionSpeed == speed) Color(0xFFFFD166) else Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { slowMotionSpeed = speed }.padding(6.dp),
+                        )
+                    }
+                }
+                if (slowMotionSpeed < 0.999f) {
+                    Text(
+                        if (vm.isFrameInterpolationReady()) {
+                            "로컬 AI 모델로 중간 프레임 생성 · 출력은 ${selected.width}×${selected.height} · 오디오는 제외"
+                        } else {
+                            "FRAME_INTERPOLATION 모델 필요: 두 RGB 프레임 입력, RGB 중간 프레임 출력"
+                        },
+                        color = Color(0xFFFFD166),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (selected.type == GalleryMediaType.PHOTO) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
