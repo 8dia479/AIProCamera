@@ -84,6 +84,10 @@ data class VideoOutcome(
     val width: Int,
     val height: Int,
     val codec: String,
+    /** Camera2 output profile, e.g. SDR, HLG10, HDR10, HDR10_PLUS. */
+    val dynamicRangeProfile: String = "SDR",
+    /** True only for the app's current Camera2 flat tone-curve look; not Samsung native Log. */
+    val flatLogStyle: Boolean = false,
 )
 
 /** Session-wide description of the active camera, handed to the UI. */
