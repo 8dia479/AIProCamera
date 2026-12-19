@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,6 +68,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
     val selected = state.selectedGalleryItem
+    val lutPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::importVideoLut)
+    }
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -265,6 +270,59 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                     )
                 }
                 }
+                if (!selected.hdrSource) {
+                    Text(
+                        "GPU 3D LUT (.cube)",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "LUT 가져오기",
+                            color = Color(0xFFFFD166),
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable {
+                                lutPicker.launch(arrayOf("*/*", "text/plain", "application/octet-stream"))
+                            }.padding(7.dp),
+                        )
+                        Text(
+                            "사용 안 함",
+                            color = if (state.selectedVideoLutPath == null) Color(0xFFFFD166) else Color.White,
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable { vm.selectVideoLut(null) }.padding(7.dp),
+                        )
+                    }
+                    if (state.installedVideoLuts.isEmpty()) {
+                        Text(
+                            "설치된 LUT 없음 · 3D .cube 파일을 가져오면 GPU에서 프레임별 적용",
+                            color = Color(0xFFAAAAAA),
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                        )
+                    } else {
+                        state.installedVideoLuts.forEach { lut ->
+                            Text(
+                                if (state.selectedVideoLutPath == lut.path) "✓ ${lut.displayName}" else lut.displayName,
+                                color = if (state.selectedVideoLutPath == lut.path) Color(0xFFFFD166) else Color.White,
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { vm.selectVideoLut(lut.path) }
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "LUT는 SDR 보정 출력에 GPU 적용돼. 원본 파일은 수정하지 않아.",
+                        color = Color(0xFF999999),
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                    )
+                }
             }
             if (selected.type == GalleryMediaType.PHOTO) {
                 Row(
@@ -444,6 +502,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                                     gainRed = gainRed,
                                     gainGreen = gainGreen,
                                     gainBlue = gainBlue,
+                                    lutFilePath = state.selectedVideoLutPath,
                                 ),
                                 slowMotionSpeed = slowMotionSpeed,
                                 aiUpscale2x = videoUpscale2x,
