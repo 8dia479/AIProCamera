@@ -309,6 +309,7 @@ fun GalaxyBottomControls(
         }
         ZoomPills(state = state, vm = vm)
         DigitalZoomControl(state = state, vm = vm)
+        if (state.mode == CaptureMode.VIDEO) VideoColorModes(state, vm)
         if (state.showProPanel) {
             ProControlStack(state, vm, maxHeight = if (compact) 180 else 230)
         }
@@ -408,6 +409,44 @@ private fun DigitalZoomControl(state: CameraUiState, vm: CameraViewModel) {
             modifier = Modifier.weight(1f),
         )
         Text(String.format("%.1f×", zoom), color = GalaxyYellow, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun VideoColorModes(state: CameraUiState, vm: CameraViewModel) {
+    if (!state.videoHdr10PlusSupported && !state.videoFlatLogSupported) return
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.videoHdr10PlusSupported) {
+            ModeItem("HDR10+", state.videoHdr10PlusEnabled) {
+                vm.setVideoHdr10PlusEnabled(!state.videoHdr10PlusEnabled)
+            }
+        }
+        if (state.videoFlatLogSupported) {
+            ModeItem("LOG 스타일", state.videoFlatLogEnabled) {
+                vm.setVideoFlatLogEnabled(!state.videoFlatLogEnabled)
+            }
+        }
+    }
+    if (state.videoHdr10PlusEnabled) {
+        Text(
+            "HDR10+ · HEVC Main10 · 기기 지원 프로파일로 촬영",
+            color = Color(0xFFFFD166),
+            fontSize = 9.sp,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+            textAlign = TextAlign.Center,
+        )
+    } else if (state.videoFlatLogEnabled) {
+        Text(
+            "LOG 스타일은 제조사 네이티브 LOG가 아닌 커스텀 톤맵 커브입니다.",
+            color = Color(0xFFFFD166),
+            fontSize = 9.sp,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
