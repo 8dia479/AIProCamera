@@ -612,7 +612,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 AiproLog.e("ViewModel", "horizon lock start failed", it)
             }
             val started = startResult.getOrDefault(false)
-            controller.setHorizonRoll(if (started) horizonController.rollDegrees.value else 0f)
+            val initialRoll = if (started) fusedHorizonRoll(horizonController.rollDegrees.value, System.nanoTime()) else 0f
+            controller.setHorizonRoll(initialRoll)
+            _horizonRollFlow.value = initialRoll
             controller.setHorizonLockEnabled(started)
             if (started) lockedDisplayRotation = _ui.value.displayRotationDegrees
             _ui.update {
@@ -1435,7 +1437,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 actionModeOwnsHorizonLock = true
                 lockedDisplayRotation = _ui.value.displayRotationDegrees
                 controller.setHorizonLockEnabled(true)
-                controller.setHorizonRoll(horizonController.rollDegrees.value)
+                val initialRoll = fusedHorizonRoll(horizonController.rollDegrees.value, System.nanoTime())
+                controller.setHorizonRoll(initialRoll)
+                _horizonRollFlow.value = initialRoll
                 _ui.update { it.copy(horizonLock = true, horizonSupported = true, horizonStatus = horizonController.statusLabel()) }
             }
         } else if (!enable && actionModeOwnsHorizonLock) {
