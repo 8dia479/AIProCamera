@@ -472,8 +472,11 @@ class CameraController(context: Context) {
         publishActiveCamera(caps)
 
         val streamConfigurationChanged = oldStillSize != stillSize || oldPreviewSize != previewSize
-        if (device != null && mode == CaptureMode.PHOTO && streamConfigurationChanged) {
-            handler.post { recreateSession() }
+        if (device != null && mode == CaptureMode.PHOTO) {
+            handler.post {
+                if (streamConfigurationChanged) recreateSession()
+                else applyRepeatingRequest()
+            }
         }
         return true
     }
