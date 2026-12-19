@@ -669,7 +669,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun setPhotoResolution(size: SizeInfo) {
         if (_ui.value.recordingStartedAt != null) return
         if (!controller.setPhotoResolution(size)) return
-        _ui.update { it.copy(photoResolution = controller.selectedPhotoResolution(), message = "사진 해상도 ${size.width}×${size.height}") }
+        val maximum = size in _ui.value.capabilities?.maximumResolutionJpegSizes.orEmpty()
+        _ui.update {
+            it.copy(
+                photoResolution = controller.selectedPhotoResolution(),
+                message = if (maximum) {
+                    "최대 해상도 ${size.width}×${size.height} 선택 · 촬영 중 프리뷰가 잠시 멈춤 · JPEG 전용"
+                } else {
+                    "사진 해상도 ${size.width}×${size.height}"
+                },
+            )
+        }
     }
 
     fun photoResolutionOptions(): List<SizeInfo> = controller.photoResolutionOptions()
