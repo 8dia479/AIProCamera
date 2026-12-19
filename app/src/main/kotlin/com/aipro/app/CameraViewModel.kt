@@ -221,7 +221,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             if (startedAt > 0L) {
                 val timeUs = ((timestampNanos - startedAt).coerceAtLeast(0L)) / 1_000L
                 synchronized(recordingHorizonSamples) {
-                    if (timeUs - lastHorizonSampleUs >= 5_000L) {
+                    if (timeUs > lastHorizonSampleUs) {
                         recordingHorizonSamples += HorizonSample(timeUs, roll)
                         lastHorizonSampleUs = timeUs
                     }
@@ -317,6 +317,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         previewTextureRef = null
     }
 
+    /** Rebind the surviving TextureView and reopen Camera2 after returning from another app. */
+    fun onHostResume() {
+        val texture = previewTextureRef ?: return // TextureView will call attachPreview when recreated.
+        val (width, height) = previewViewSize
+        if (_ui.value.realtimeProcessing) {
+            if (liveProcessor == null) startLiveProcessor(texture, width, height)
+        } else {
+            controller.attachPreviewTexture(texture, width, height)
+        }
+        ensureGeometry()
+        val id = _ui.value.selectedCameraId ?: return
+        viewModelScope.launch {
+            runCatching { controller.openCamera(id) }
+                .onFailure { error ->
+                    AiproLog.e("ViewModel", "resume camera failed", error)
+                    _ui.update { it.copy(message = "카메라 복구 실패: ${error.message}") }
+                }
+        }
+    }
+
     // ------------------------------------------------------------- real-time video
 
     /**
@@ -360,7 +380,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         liveProcessor = processor
         controller.attachPreviewSurface(input, width, height)
-        _ui.update { it.copy(message = "실시간 처리 켜짐 · 톤 체인 적용") }
+        _ui.update { it.copy(message = "실시간 프리뷰 효과 켜짐 · 녹화 원본에는 미적용") }
     }
 
     private fun stopLiveProcessor() {
@@ -407,12 +427,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             }
             val started = startResult.getOrDefault(false)
             controller.setHorizonRoll(if (started) horizonController.rollDegrees.value else 0f)
+            controller.setHorizonLockEnabled(started)
+            if (started) lockedDisplayRotation = _ui.value.displayRotationDegrees
             _ui.update {
                 it.copy(
                     horizonLock = started,
                     horizonStatus = horizonController.statusLabel(),
                     message = when {
-                        started -> "수평 잠금 켜짐 · 센서 기반 프리뷰/사진 수평 보정 (동영상은 후처리)"
+                        started -> "수평 잠금 켜짐 · 최대 센서 속도 · 사진 1/1000초·ISO 3200 우선 · 동영상 후처리 보정"
                         startResult.isFailure -> "수평 잠금 시작 실패: ${startResult.exceptionOrNull()?.message ?: "센서 오류"}"
                         else -> "센서 등록 실패로 수평 잠금을 켤 수 없습니다"
                     },
@@ -425,6 +447,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // callback also observes the disabled flag and writes zero.
             _ui.update { it.copy(horizonLock = false, horizonStatus = "꺼짐", horizonRollDegrees = 0f) }
             controller.setHorizonRoll(0f)
+            controller.setHorizonLockEnabled(false)
         }
     }
 
@@ -551,7 +574,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 actionMode = enable,
                 message = if (enable) {
-                    "액션 모드 켜짐 · 손떨림 보정(EIS+OIS) + 1.15배 크롭"
+                    "액션 모드 켜짐 · 지원되는 EIS/OIS + 1.25배 안정화 크롭"
                 } else {
                     "액션 모드 꺼짐"
                 },
