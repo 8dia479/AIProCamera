@@ -168,6 +168,18 @@ fun AiSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit) {
                     fontSize = 9.sp,
                 )
             }
+            if (pendingTask == ModelTask.DEBLUR) {
+                Text(
+                    "복원 모델 규격: 단일 RGB 입력 [1,H,W,3]과 RGB 출력 [1,H,W,3]을 권장합니다. 동영상 DEBLUR는 FHD 이하 프레임에서 각 프레임을 로컬 추론합니다.",
+                    fontSize = 9.sp,
+                )
+            }
+            if (pendingTask == ModelTask.SUPER_RESOLUTION) {
+                Text(
+                    "초해상도 모델 규격: RGB 입력 [1,H,W,3], RGB 출력 [1,2H,2W,3] 이상. 사진은 모델의 출력 배율을 사용하고, 동영상 2x 업스케일은 FHD 이하 입력만 지원합니다.",
+                    fontSize = 9.sp,
+                )
+            }
             Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-tflite", "*/*")) }) {
                 Text("${pendingTask.label} 모델 설치 (.tflite)")
             }
