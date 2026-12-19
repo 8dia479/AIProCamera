@@ -199,7 +199,8 @@ class PhotoEnhancer(
         val rows = (height + coreSize - 1) / coreSize
         val totalTiles = columns * rows
         var completed = 0
-        var template: EnhancementResult? = null
+        var templatePlan: EnhancementPlan? = null
+        var templateScene: SceneAnalysis? = null
         val modelIds = linkedSetOf<String>()
         val tileSteps = linkedSetOf<String>()
 
@@ -234,7 +235,10 @@ class PhotoEnhancer(
                         )
                         val destinationRect = android.graphics.Rect(coreLeft, coreTop, coreRight, coreBottom)
                         canvas.drawBitmap(tileResult.bitmap, sourceRect, destinationRect, paint)
-                        if (template == null) template = tileResult
+                        if (templatePlan == null) {
+                            templatePlan = tileResult.plan
+                            templateScene = tileResult.scene
+                        }
                         modelIds += tileResult.modelIds
                         tileSteps += tileResult.steps
                     } finally {
@@ -246,8 +250,9 @@ class PhotoEnhancer(
                 }
             }
 
-            val first = template ?: error("처리된 이미지 타일이 없습니다")
-            val steps = first.steps.toMutableList().apply {
+            val plan = templatePlan ?: error("처리된 이미지 타일이 없습니다")
+            val scene = templateScene ?: error("타일 장면 분석 결과가 없습니다")
+            val steps = tileSteps.toMutableList().apply {
                 add("tiled(full-resolution ${width}x${height}, ${totalTiles} tiles, overlap=${pad}px)")
                 if (requestedUpscaleFactor > 1) {
                     add("upscale(skipped: tiled full-resolution mode preserves the original raster; SR is disabled above 12 MP)")
@@ -264,8 +269,8 @@ class PhotoEnhancer(
                 steps = steps,
                 modelIds = modelIds.toList(),
                 elapsedMs = System.currentTimeMillis() - startedAt,
-                plan = first.plan,
-                scene = analysis,
+                plan = plan,
+                scene = scene,
             )
         } catch (error: Throwable) {
             output.recycle()
