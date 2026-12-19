@@ -1,6 +1,7 @@
 package com.aipro.camera.video
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -25,7 +26,10 @@ import kotlin.coroutines.coroutineContext
  * a killed / thermally paused job resumes at the first missing part instead of starting over. A final
  * remux (no re-encode) joins the parts into one file in `Video/Enhanced`.
  */
-class VideoPostProcessor(private val context: Context) {
+class VideoPostProcessor(
+    private val context: Context,
+    private val frameInterpolator: ((previous: Bitmap, next: Bitmap, fraction: Float) -> Bitmap?)? = null,
+) {
 
     data class Output(
         val uri: String,
@@ -54,6 +58,11 @@ class VideoPostProcessor(private val context: Context) {
             if (info.durationUs <= 0L) {
                 return@withContext Result.failure(IllegalStateException("길이를 알 수 없는 비디오입니다"))
             }
+            if (job.slowMotionSpeed < 0.999f && frameInterpolator == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("AI 프레임 보간 모델이 준비되지 않아 슬로모션을 실행할 수 없습니다"),
+                )
+            }
             val segmentCount = ((info.durationUs + SEGMENT_US - 1) / SEGMENT_US).toInt().coerceAtLeast(1)
             current = current.copy(
                 width = info.width,
@@ -77,6 +86,9 @@ class VideoPostProcessor(private val context: Context) {
                 sourceHeight = info.height,
                 horizonRollDegrees = job.horizonRollDegrees,
                 horizonSamples = job.horizonSamples,
+                frameRate = info.frameRate,
+                slowMotionSpeed = job.slowMotionSpeed,
+                frameInterpolator = frameInterpolator,
             )
 
             val parts = current.completedSegments.toMutableList()
