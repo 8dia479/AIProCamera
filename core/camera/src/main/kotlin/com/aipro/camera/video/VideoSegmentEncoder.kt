@@ -199,6 +199,36 @@ internal class VideoSegmentEncoder(
         val texelX = 1f / width.toFloat()
         val texelY = 1f / height.toFloat()
 
+        fun drainEncoderOutput() {
+            while (true) {
+                val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 0)
+                when {
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        videoTrack = muxer.addTrack(encoder.outputFormat)
+                        muxer.start()
+                    }
+                    outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                    outputIndex >= 0 -> {
+                        val encoded: ByteBuffer = encoder.getOutputBuffer(outputIndex) ?: ByteBuffer.allocate(0)
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                            bufferInfo.size = 0
+                        }
+                        if (bufferInfo.size > 0 && videoTrack >= 0) {
+                            encoded.position(bufferInfo.offset)
+                            encoded.limit(bufferInfo.offset + bufferInfo.size)
+                            muxer.writeSampleData(videoTrack, encoded, bufferInfo)
+                        }
+                        encoder.releaseOutputBuffer(outputIndex, false)
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            encoderDone = true
+                            return
+                        }
+                    }
+                    else -> return
+                }
+            }
+        }
+
         while (!encoderDone) {
             if (!inputDone) {
                 val inIndex = decoder.dequeueInputBuffer(10_000)
@@ -322,23 +352,8 @@ internal class VideoSegmentEncoder(
                 }
             }
 
-            val encIndex = encoder.dequeueOutputBuffer(bufferInfo, 0)
-            if (encIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                videoTrack = muxer.addTrack(encoder.outputFormat)
-                muxer.start()
-            } else if (encIndex >= 0) {
-                val encoded: ByteBuffer = encoder.getOutputBuffer(encIndex) ?: ByteBuffer.allocate(0)
-                if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    bufferInfo.size = 0
-                }
-                if (bufferInfo.size > 0 && videoTrack >= 0) {
-                    encoded.position(bufferInfo.offset)
-                    encoded.limit(bufferInfo.offset + bufferInfo.size)
-                    muxer.writeSampleData(videoTrack, encoded, bufferInfo)
-                }
-                encoder.releaseOutputBuffer(encIndex, false)
-                if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) encoderDone = true
-            }
+            // Drain every encoded output, including the multiple AI-inserted frames per source frame.
+            drainEncoderOutput()
 
             if (decoderDone && !encoderDone) {
                 val signal = encoder.dequeueInputBuffer(0)
