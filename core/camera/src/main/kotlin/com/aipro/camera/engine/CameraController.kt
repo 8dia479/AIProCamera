@@ -1662,7 +1662,9 @@ class CameraController(context: Context) {
             // solely to normalize EXIF adds seconds and can introduce visible JPEG artifacts. EXIF
             // remains intact for gallery apps. Only crop/level requests enter the bitmap renderer.
             val levelRoll = pending.horizonRollDegrees
-            val bytes = if (crop != null || levelRoll != 0f) {
+            val bytes = if (
+                pending.format == StillFormat.JPEG && (crop != null || levelRoll != 0f)
+            ) {
                 renderJpeg(
                     rawBytes,
                     stillAspect.ratio,
@@ -1670,6 +1672,8 @@ class CameraController(context: Context) {
                     pending.orientationDegrees,
                 ) ?: rawBytes
             } else {
+                // HEIC is already encoded by Camera2; preserve the container bytes. JPEG-only
+                // crop/level rendering would destroy its format and metadata.
                 rawBytes
             }
             pending?.target?.let { target ->
@@ -1686,7 +1690,7 @@ class CameraController(context: Context) {
             }
             AiproLog.i(
                 TAG,
-                "still ${if (crop != null) "cropped" else "native"} ratio=${stillAspect.label} " +
+                "still ${pending.format} ${if (crop != null) "cropped" else "native"} ratio=${stillAspect.label} " +
                     "buffer=${image.width}x${image.height} out=${rendered.first}x${rendered.second} bytes=${bytes.size}",
             )
             val info = StillMeta(
@@ -2358,6 +2362,7 @@ class CameraController(context: Context) {
         val crop: CropRect? = null,
         val orientationDegrees: Int = 0,
         val horizonRollDegrees: Float = 0f,
+        val format: StillFormat = StillFormat.JPEG,
     )
 
     /** Rolls below this are sensor noise, not a real tilt; re-encoding for them would be wasteful. */
