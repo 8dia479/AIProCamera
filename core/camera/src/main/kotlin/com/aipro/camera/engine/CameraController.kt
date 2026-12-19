@@ -298,6 +298,8 @@ class CameraController(context: Context) {
     @Volatile private var recorderSurface: Surface? = null
     private var recorderTarget: SinkTarget? = null
     private var recorderSize: Size? = null
+    /** Normal preview size to restore after a constrained-high-speed session. */
+    private var previewSizeBeforeHighSpeed: Size? = null
     @Volatile private var preferredVideoSize: SizeInfo? = null
     @Volatile private var preferredVideoFps: Int = 60
     @Volatile private var recordingHighSpeed: Boolean = false
@@ -2194,6 +2196,10 @@ class CameraController(context: Context) {
         recorderSize = Size(selection.size.width, selection.size.height)
         mode = CaptureMode.VIDEO
         try {
+            // A constrained-high-speed session requires EVERY output surface, including the
+            // TextureView preview, to use a size advertised in the high-speed size list.
+            // Keep the preview and encoder surfaces at the same supported FHD/HD size.
+            if (highSpeedRequested) configureHighSpeedPreviewSize(recorderSize!!)
             val configured = withTimeoutOrNull(8_000L) {
                 recreateSessionForRecording()
                 true
@@ -2219,6 +2225,7 @@ class CameraController(context: Context) {
                 recordingHighSpeed = false
                 recordingFps = 30
                 recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
+                restorePreviewSizeAfterHighSpeed()
                 recreateSession()
                 _state.value = EngineState.Error("녹화 시작 실패", error)
             }
@@ -2233,6 +2240,7 @@ class CameraController(context: Context) {
             recordingHighSpeed = false
             recordingFps = 30
             recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
+            restorePreviewSizeAfterHighSpeed()
             recreateSession()
             _state.value = EngineState.Error("녹화 세션 구성 실패", error)
             return Result.failure(error)
@@ -2326,6 +2334,7 @@ class CameraController(context: Context) {
         recordingHighSpeed = false
         recordingFps = 30
         recordingDynamicRangeProfile = DynamicRangeProfiles.STANDARD
+        restorePreviewSizeAfterHighSpeed()
         recreateSession()
         stopResult.onFailure { error ->
             AiproLog.e(TAG, "recorder stop failed", error)
@@ -2354,6 +2363,27 @@ class CameraController(context: Context) {
         DynamicRangeProfiles.HDR10 -> "HDR10"
         DynamicRangeProfiles.HDR10_PLUS -> "HDR10_PLUS"
         else -> "SDR"
+    }
+
+    private fun configureHighSpeedPreviewSize(size: Size) {
+        if (previewSizeBeforeHighSpeed == null) previewSizeBeforeHighSpeed = previewSize
+        previewSize = size
+        previewTexture?.setDefaultBufferSize(size.width, size.height)
+        capsForCurrentCamera()?.let { caps ->
+            updateGeometry(caps)
+            publishActiveCamera(caps)
+        }
+    }
+
+    private fun restorePreviewSizeAfterHighSpeed() {
+        val previous = previewSizeBeforeHighSpeed ?: return
+        previewSizeBeforeHighSpeed = null
+        previewSize = previous
+        previewTexture?.setDefaultBufferSize(previous.width, previous.height)
+        capsForCurrentCamera()?.let { caps ->
+            updateGeometry(caps)
+            publishActiveCamera(caps)
+        }
     }
 
     private fun releaseRecorder(deleteFile: Boolean) {
