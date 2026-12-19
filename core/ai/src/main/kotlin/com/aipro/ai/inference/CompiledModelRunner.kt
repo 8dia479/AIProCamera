@@ -54,6 +54,7 @@ internal object CompiledModelRunner {
         preferNpu: Boolean,
         preferGpu: Boolean,
         threads: Int,
+        maskBitmap: Bitmap? = null,
     ): Result? {
         require(file.isFile) { "모델 파일이 없습니다" }
         require(manifest.inputShape.size >= 4 && manifest.outputShape.size >= 4) {
@@ -148,6 +149,60 @@ internal object CompiledModelRunner {
                     inputs[0].writeInt8(values)
                 }
                 else -> error("지원하지 않는 입력 자료형: $inputType")
+            }
+
+            if (maskBitmap != null) {
+                require(manifest.modelTask == ModelTask.OBJECT_REMOVAL) { "마스크 입력은 AI 지우개 모델에서만 사용합니다" }
+                require(inputs.size >= 2 && manifest.inputShapes.size >= 2) {
+                    "AI 지우개 모델은 이미지와 마스크, 두 개의 입력 텐서가 필요합니다"
+                }
+                val maskShape = manifest.inputShapes[1]
+                require(maskShape.size >= 4) { "마스크 입력은 NHWC 형상이어야 합니다" }
+                val maskHeight = maskShape[1]
+                val maskWidth = maskShape[2]
+                val maskChannels = maskShape[3]
+                require(maskWidth > 0 && maskHeight > 0 && maskChannels in 1..3) {
+                    "마스크 입력은 1~3채널 NHWC 형상이어야 합니다"
+                }
+                val scaledMask = Bitmap.createScaledBitmap(maskBitmap, maskWidth, maskHeight, true)
+                val maskPixels = IntArray(maskWidth * maskHeight)
+                try {
+                    scaledMask.getPixels(maskPixels, 0, maskWidth, 0, 0, maskWidth, maskHeight)
+                } finally {
+                    if (scaledMask !== maskBitmap) scaledMask.recycle()
+                }
+                val maskElements = maskWidth * maskHeight * maskChannels
+                when {
+                    inputType.contains("FLOAT") -> {
+                        val values = FloatArray(maskElements)
+                        var index = 0
+                        for (pixel in maskPixels) {
+                            val gray = (
+                                0.2126f * ((pixel shr 16) and 0xFF) +
+                                    0.7152f * ((pixel shr 8) and 0xFF) +
+                                    0.0722f * (pixel and 0xFF)
+                                ) / 255f
+                            repeat(maskChannels) { values[index++] = gray }
+                        }
+                        inputs[1].writeFloat(values)
+                    }
+                    inputType.contains("INT8") || inputType.contains("UINT8") -> {
+                        val values = ByteArray(maskElements)
+                        var index = 0
+                        for (pixel in maskPixels) {
+                            val gray = (
+                                0.2126f * ((pixel shr 16) and 0xFF) +
+                                    0.7152f * ((pixel shr 8) and 0xFF) +
+                                    0.0722f * (pixel and 0xFF)
+                                ).toInt().coerceIn(0, 255).toByte()
+                            repeat(maskChannels) { values[index++] = gray }
+                        }
+                        inputs[1].writeInt8(values)
+                    }
+                    else -> error("지원하지 않는 마스크 자료형: $inputType")
+                }
+            } else if (manifest.modelTask == ModelTask.OBJECT_REMOVAL) {
+                error("AI 지우개에는 사용자가 그린 마스크가 필요합니다")
             }
 
             compiled.run(inputs, outputs)
