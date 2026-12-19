@@ -130,8 +130,9 @@ internal object CompiledModelRunner {
                         (secondFrameBitmap != null && manifest.inputShapes.size == 3 && timeFraction != null))
             ) { "프레임 보간 모델의 입력 구조와 시간 비율 설정이 맞지 않습니다" }
 
-            val preserveFrameAspect = manifest.modelTask == ModelTask.FRAME_INTERPOLATION
-            val preparedFirst = prepareBitmap(bitmap, inputWidth, inputHeight, preserveFrameAspect)
+            val preserveSpatialAspect = manifest.modelTask == ModelTask.FRAME_INTERPOLATION ||
+                manifest.modelTask == ModelTask.OBJECT_REMOVAL
+            val preparedFirst = prepareBitmap(bitmap, inputWidth, inputHeight, preserveSpatialAspect)
             val pixels = IntArray(inputWidth * inputHeight)
             try {
                 preparedFirst.bitmap.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
@@ -158,7 +159,7 @@ internal object CompiledModelRunner {
                     secondBitmap,
                     secondSpec.width,
                     secondSpec.height,
-                    preserveAspect = isFrameInput,
+                    preserveAspect = isFrameInput || isMaskInput,
                 )
                 val secondPixels = IntArray(secondSpec.width * secondSpec.height)
                 try {
@@ -231,7 +232,7 @@ internal object CompiledModelRunner {
             }
 
             val produced = Bitmap.createBitmap(outputPixels, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-            val output = if (manifest.modelTask == ModelTask.FRAME_INTERPOLATION && preserveFrameAspect) {
+            val output = if ((manifest.modelTask == ModelTask.FRAME_INTERPOLATION || manifest.modelTask == ModelTask.OBJECT_REMOVAL) && preserveSpatialAspect) {
                 val left = (preparedFirst.contentLeft * outputWidth.toFloat() / inputWidth.toFloat())
                     .toInt().coerceIn(0, outputWidth - 1)
                 val top = (preparedFirst.contentTop * outputHeight.toFloat() / inputHeight.toFloat())
