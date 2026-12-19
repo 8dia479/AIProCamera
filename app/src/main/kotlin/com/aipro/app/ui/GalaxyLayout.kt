@@ -125,6 +125,8 @@ fun GalaxyFlexLayout(
 /** Preview + grid + horizon level, framed to the selected ratio. */
 @Composable
 private fun GalaxyPreview(state: CameraUiState, vm: CameraViewModel) {
+    val config = LocalConfiguration.current
+    val coverDisplay = config.screenWidthDp < 320 || config.screenHeightDp < 500
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Use this camera viewport (including Flex/foldable layouts), not the full display bounds.
         val portrait = maxHeight >= maxWidth
@@ -136,7 +138,9 @@ private fun GalaxyPreview(state: CameraUiState, vm: CameraViewModel) {
             onTextureAvailable = vm::attachPreview,
             onTextureDestroyed = vm::detachPreview,
             modifier = Modifier.fillMaxSize(),
+            rollDegrees = vm.horizonRollFlow.takeIf { state.horizonLock || state.actionMode },
             rotationOffset = state.previewRotationMode.toIntOrNull(),
+            fillViewport = coverDisplay && state.coverFillPreview,
         )
         if (state.showGrid) GridOverlay()
     }
@@ -185,6 +189,15 @@ fun GalaxyTopBar(
                 glyph = if (state.flashMode == FlashMode.OFF) Glyph.FLASH_OFF else Glyph.FLASH_ON,
                 onClick = vm::cycleFlash,
                 tint = if (state.flashMode == FlashMode.OFF) Color(0xCCFFFFFF) else GalaxyYellow,
+            )
+        }
+        val config = LocalConfiguration.current
+        if (config.screenWidthDp < 320 || config.screenHeightDp < 500) {
+            Text(
+                if (state.coverFillPreview) "채우기" else "맞춤",
+                color = GalaxyYellow,
+                fontSize = 10.sp,
+                modifier = Modifier.clickable { vm.toggleCoverFillPreview() }.padding(horizontal = 5.dp, vertical = 8.dp),
             )
         }
         RatioButton(state.aspectRatio.label) { vm.setRatioSheetVisible(true) }
@@ -487,6 +500,28 @@ fun RatioSheet(state: CameraUiState, vm: CameraViewModel, onDismiss: () -> Unit)
                         Spacer(modifier = Modifier.weight(1f))
                         if (selected) Text("선택됨", color = GalaxyYellow, fontSize = 10.sp)
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("프레임률", color = Color(0xFFAAAAAA), fontSize = 11.sp)
+                    vm.videoFpsOptions().forEach { fps ->
+                        Text(
+                            if (fps == state.videoFps) "${fps}fps ✓" else "${fps}fps",
+                            color = if (fps == state.videoFps) GalaxyYellow else Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { vm.setVideoFps(fps) }.padding(vertical = 8.dp),
+                        )
+                    }
+                }
+                if (vm.videoFpsOptions().any { it >= 120 }) {
+                    Text(
+                        "120/240fps 고속 촬영은 고속 세션을 사용합니다. 일반 촬영보다 화각·노출·화질이 제한될 수 있습니다.",
+                        fontSize = 9.sp,
+                        color = Color(0xFF9E9E9E),
+                    )
                 }
             }
             AspectRatioOption.entries.forEach { option ->
