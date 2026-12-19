@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -87,7 +88,7 @@ fun GalleryScreen(state: CameraUiState, vm: CameraViewModel) {
                 }
             }
         } else {
-            GalleryDetail(selected)
+            GalleryDetail(selected, Modifier.weight(1f))
             Spacer(Modifier.height(8.dp))
             Text(
                 "${selected.width}×${selected.height} · ${selected.relativePath}",
@@ -149,9 +150,9 @@ private fun GalleryTile(item: GalleryItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GalleryDetail(item: GalleryItem) {
+private fun GalleryDetail(item: GalleryItem, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
         if (item.type == GalleryMediaType.PHOTO) {
             AndroidView(
                 factory = {
