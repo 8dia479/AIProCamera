@@ -52,6 +52,7 @@ class ToneShaderProgram {
     private var shadowsLocation = 0
     private var highlightsLocation = 0
     private var gammaLocation = 0
+    private var externalTextureLocation = 0
     private var bitmapTextureLocation = 0
     private var useBitmapLocation = 0
     private var aPosition = 0
@@ -100,6 +101,7 @@ class ToneShaderProgram {
         shadowsLocation = GLES20.glGetUniformLocation(program, "uShadows")
         highlightsLocation = GLES20.glGetUniformLocation(program, "uHighlights")
         gammaLocation = GLES20.glGetUniformLocation(program, "uGamma")
+        externalTextureLocation = GLES20.glGetUniformLocation(program, "uTexture")
         bitmapTextureLocation = GLES20.glGetUniformLocation(program, "uBitmapTexture")
         useBitmapLocation = GLES20.glGetUniformLocation(program, "uUseBitmap")
         return true
@@ -188,8 +190,7 @@ class ToneShaderProgram {
             if (externalTexture) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D,
             if (externalTexture) textureId else 0,
         )
-        GLES20.glUniform1i(texMatrixLocation, 0)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+        GLES20.glUniform1i(externalTextureLocation, 0)
         GLES20.glUniform1i(bitmapTextureLocation, 1)
         GLES20.glUniform1f(useBitmapLocation, if (externalTexture) 0f else 1f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
