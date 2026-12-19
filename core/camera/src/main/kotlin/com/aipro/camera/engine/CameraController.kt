@@ -2,6 +2,7 @@ package com.aipro.camera.engine
 
 import android.content.Context
 import android.graphics.ImageFormat
+import android.graphics.ColorSpace
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
@@ -15,6 +16,7 @@ import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.camera2.params.TonemapCurve
 import android.media.MediaCodecList
 import android.media.MediaCodecInfo
@@ -62,6 +64,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.coroutines.resume
@@ -644,11 +647,31 @@ class CameraController(context: Context) {
         val caps = capsForCurrentCamera() ?: return false
         if ("HDR10_PLUS" !in caps.dynamicRangeProfiles) return false
         val size = selectedVideoResolution() ?: return false
-        return findHevcProfileLevel(
-            size,
-            selectedVideoFps(),
-            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus,
-        ) != null
+        if (findHevcProfileLevel(
+                size,
+                selectedVideoFps(),
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus,
+            ) == null
+        ) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            supportedRecordingColorSpace(DynamicRangeProfiles.HDR10_PLUS) != null
+    }
+
+    /** API 34 lets the app bind a camera-session color space to the selected dynamic-range profile. */
+    private fun supportedRecordingColorSpace(profile: Long): ColorSpace.Named? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        val chars = characteristics ?: return null
+        val profiles = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_COLOR_SPACE_PROFILES) ?: return null
+        val supported = runCatching {
+            profiles.getSupportedColorSpacesForDynamicRange(ImageFormat.PRIVATE, profile)
+        }.getOrDefault(emptySet())
+        val preferred = when (profile) {
+            DynamicRangeProfiles.HLG10 -> listOf(ColorSpace.Named.BT2020_HLG)
+            DynamicRangeProfiles.HDR10, DynamicRangeProfiles.HDR10_PLUS ->
+                listOf(ColorSpace.Named.BT2020_PQ)
+            else -> emptyList()
+        }
+        return preferred.firstOrNull { it in supported }
     }
 
     fun isVideoHdr10PlusEnabled(): Boolean =
@@ -1866,6 +1889,24 @@ class CameraController(context: Context) {
                 @Suppress("DEPRECATION")
                 if (recordingHighSpeed) {
                     device.createConstrainedHighSpeedCaptureSession(surfaces, callback, handler)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    recordingDynamicRangeProfile != DynamicRangeProfiles.STANDARD
+                ) {
+                    val colorSpace = supportedRecordingColorSpace(recordingDynamicRangeProfile)
+                        ?: error("이 HDR 프로파일과 호환되는 PRIVATE 출력 색공간이 없습니다")
+                    val outputs = surfaces.map { surface ->
+                        OutputConfiguration(surface).apply {
+                            setDynamicRangeProfile(recordingDynamicRangeProfile)
+                        }
+                    }
+                    val executor = Executor { command -> handler.post(command) }
+                    val configuration = SessionConfiguration(
+                        SessionConfiguration.SESSION_REGULAR,
+                        outputs,
+                        executor,
+                        callback,
+                    ).apply { setColorSpace(colorSpace) }
+                    device.createCaptureSession(configuration)
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     recordingDynamicRangeProfile != DynamicRangeProfiles.STANDARD
                 ) {
