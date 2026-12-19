@@ -396,8 +396,8 @@ internal class VideoSegmentEncoder(
                                     eglSurface = eglSurface,
                                     filter = filter,
                                     frameAspect = frameAspect,
-                                    texelX = texelX,
-                                    texelY = texelY,
+                                    texelX = outputTexelX,
+                                    texelY = outputTexelY,
                                 )
                                 ++frames
                                 previous.recycle()
