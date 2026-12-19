@@ -3,6 +3,7 @@ package com.aipro.camera.video
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -384,14 +385,28 @@ internal class VideoSegmentEncoder(
                 } else {
                     0L
                 }
-                SourceInfo(width, height, ((rotation % 360) + 360) % 360, duration)
+                val transfer = if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                    format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+                } else {
+                    MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+                }
+                val profile = if (format.containsKey(MediaFormat.KEY_PROFILE)) {
+                    format.getInteger(MediaFormat.KEY_PROFILE)
+                } else {
+                    0
+                }
+                val isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+                    transfer == MediaFormat.COLOR_TRANSFER_HLG ||
+                    profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                    profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+                SourceInfo(width, height, ((rotation % 360) + 360) % 360, duration, isHdr)
             } finally {
                 extractor.release()
             }
         }.onFailure { AiproLog.e(TAG, "소스 분석 실패", it) }.getOrNull()
     }
 
-    data class SourceInfo(val width: Int, val height: Int, val rotationDegrees: Int, val durationUs: Long)
+    data class SourceInfo(val width: Int, val height: Int, val rotationDegrees: Int, val durationUs: Long, val isHdr: Boolean = false)
 }
 
 /** SurfaceTexture wrapper that lets the transcode loop wait for the next decoded frame. */
