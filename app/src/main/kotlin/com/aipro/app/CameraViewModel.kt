@@ -103,6 +103,7 @@ data class CameraUiState(
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     val supportedRatios: List<AspectRatioOption> = AspectRatioOption.entries,
     val videoResolution: SizeInfo? = null,
+    val videoFps: Int = 60,
     val photoResolution: SizeInfo? = null,
     val showRatioSheet: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
@@ -190,6 +191,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             // Video can only use ratios the encoder really supports (no cropping).
                             supportedRatios = controller.supportedRatios(video = active.mode == CaptureMode.VIDEO),
                             videoResolution = controller.selectedVideoResolution(),
+                            videoFps = controller.selectedVideoFps(),
                             photoResolution = controller.selectedPhotoResolution(),
                         )
                     }
@@ -231,6 +233,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+        }
+
+        horizonController.onMotionSample = { _, pitchDegrees, yawDegrees, rollDegrees ->
+            // The action crop tracks full 3-axis pose at sensor cadence; camera requests
+            // throttle updates to 60 Hz and clamp the window to the active sensor array.
+            if (_ui.value.actionMode && _ui.value.mode == CaptureMode.VIDEO) {
+                controller.setActionMotion(pitchDegrees, yawDegrees)
+            }
+            controller.setHorizonRoll(
+                if (_ui.value.horizonLock && horizonController.isSupported) rollDegrees else 0f,
+            )
         }
 
         // Sensor roll feeds the live preview and photo capture. Video samples are captured
@@ -533,10 +546,29 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun setVideoResolution(size: SizeInfo) {
         if (_ui.value.recordingStartedAt != null) return
         if (!controller.setVideoResolution(size)) return
-        _ui.update { it.copy(videoResolution = controller.selectedVideoResolution(), message = "동영상 해상도 ${size.width}×${size.height}") }
+        _ui.update {
+            it.copy(
+                videoResolution = controller.selectedVideoResolution(),
+                videoFps = controller.selectedVideoFps(),
+                message = "동영상 해상도 ${size.width}×${size.height}",
+            )
+        }
     }
 
     fun videoResolutionOptions(): List<SizeInfo> = controller.videoResolutionOptions()
+
+    fun videoFpsOptions(): List<Int> = controller.videoFpsOptions(_ui.value.videoResolution)
+
+    fun setVideoFps(fps: Int) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (!controller.setVideoFps(fps)) return
+        _ui.update {
+            it.copy(
+                videoFps = controller.selectedVideoFps(),
+                message = if (fps >= 120) "고속 촬영 ${fps}fps · 화질/화각 저하 가능" else "동영상 ${fps}fps",
+            )
+        }
+    }
 
     fun setPhotoResolution(size: SizeInfo) {
         if (_ui.value.recordingStartedAt != null) return
@@ -595,8 +627,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 actionMode = enable,
                 message = if (enable) {
-                    if (it.horizonLock) "액션 모드 켜짐 · EIS/OIS + 수평 잠금(저장 후 안정화 영상 생성)"
-                    else "액션 모드 켜짐 · 지원되는 EIS/OIS + 1.25배 안정화 크롭"
+                    if (it.horizonLock) "액션 모드 켜짐 · EIS 우선 + 3축 센서 추적 크롭 + 수평 보정"
+                    else "액션 모드 켜짐 · EIS 우선 + 3축 센서 추적 크롭"
                 } else {
                     "액션 모드 꺼짐"
                 },
