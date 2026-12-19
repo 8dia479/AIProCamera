@@ -146,7 +146,7 @@ fun CameraPreview(
                         current?.bufferHeight?.toFloat() ?: view.height.toFloat(),
                         view.width.toFloat(),
                         view.height.toFloat(),
-                        baseRotation,
+                        baseRotation.toFloat(),
                         leveling,
                     )
                     val fillScale = (stableScale / normalScale.coerceAtLeast(0.001f)).coerceIn(1f, 2.5f)
