@@ -52,13 +52,13 @@ class VideoEnhanceWorker(
                 ).takeIf { it.isReady() }
             }
         } else null
-        val processor = VideoPostProcessor(applicationContext) { previous, next, fraction ->
-            frameInterpolator?.interpolate(previous, next, fraction)
-        }.let { processor ->
-            if (job.slowMotionSpeed < 0.999f && frameInterpolator == null) {
-                // A missing or incompatible local model is a hard failure, never a frame-duplicate fallback.
-                processor
-            } else processor
+        val processor = if (job.slowMotionSpeed < 0.999f && frameInterpolator != null) {
+            VideoPostProcessor(applicationContext) { previous, next, fraction ->
+                frameInterpolator.interpolate(previous, next, fraction)
+            }
+        } else {
+            // Passing null makes the processor fail before decoding; it never silently duplicates frames.
+            VideoPostProcessor(applicationContext)
         }
         setProgress(workDataOf(KEY_PROGRESS to job.progress))
 
