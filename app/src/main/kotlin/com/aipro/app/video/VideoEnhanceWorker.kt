@@ -53,8 +53,8 @@ class VideoEnhanceWorker(
             }
         } else null
         val processor = if (job.slowMotionSpeed < 0.999f && frameInterpolator != null) {
-            VideoPostProcessor(applicationContext) { previous, next, fraction ->
-                frameInterpolator.interpolate(previous, next, fraction)
+            VideoPostProcessor(applicationContext) { previous, next, fractions ->
+                frameInterpolator.interpolateBatch(previous, next, fractions)
             }
         } else {
             // Passing null makes the processor fail before decoding; it never silently duplicates frames.
