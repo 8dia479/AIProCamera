@@ -44,6 +44,7 @@ internal class VideoSegmentEncoder(
     private val slowMotionSpeed: Float = 1.0f,
     private val frameInterpolator: ((previous: android.graphics.Bitmap, next: android.graphics.Bitmap, fractions: List<Float>) -> List<android.graphics.Bitmap>?)? = null,
     private val frameUpscaler: ((source: android.graphics.Bitmap) -> android.graphics.Bitmap?)? = null,
+    private val frameDeblurrer: ((source: android.graphics.Bitmap) -> android.graphics.Bitmap?)? = null,
     private val upscaleFactor: Int = 1,
 ) {
 
@@ -120,6 +121,9 @@ internal class VideoSegmentEncoder(
             }
             require(upscaleFactor == 1 || (upscaleFactor == 2 && frameUpscaler != null)) {
                 "AI 2x 업스케일 모델이 준비되지 않았습니다"
+            }
+            require(frameDeblurrer != null || upscaleFactor == 1 && slowMotionSpeed >= 0.999f || frameDeblurrer == null) {
+                "AI DEBLUR 모델이 준비되지 않았습니다"
             }
             if (slowMotionSpeed < 0.999f && width.toLong() * height > MAX_AI_SLOW_MOTION_PIXELS) {
                 throw IllegalStateException("AI 슬로모션은 현재 FHD 이하 영상만 지원합니다")
@@ -275,7 +279,7 @@ internal class VideoSegmentEncoder(
                         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                         if (slowMotionSpeed >= 0.999f) {
                             // Normal-speed SDR transcode: one output frame per source frame.
-                            if (upscaleFactor > 1) {
+                            if (upscaleFactor > 1 || frameDeblurrer != null) {
                                 val original = readSourceFrame(
                                     shader = shader,
                                     textureId = outputSurface.textureId,
@@ -286,11 +290,16 @@ internal class VideoSegmentEncoder(
                                     texelWidth = sourceTexelX,
                                     texelHeight = sourceTexelY,
                                 )
-                                val upscaled = frameUpscaler?.invoke(original)
-                                    ?: throw IllegalStateException("AI 동영상 업스케일 추론 실패")
-                                original.recycle()
+                                val restored = frameDeblurrer?.invoke(original)
+                                    ?: if (frameDeblurrer == null) original
+                                    else throw IllegalStateException("AI 동영상 DEBLUR 추론 실패")
+                                if (restored !== original) original.recycle()
+                                val outputFrame = if (upscaleFactor > 1) {
+                                    frameUpscaler?.invoke(restored)
+                                        ?: throw IllegalStateException("AI 동영상 업스케일 추론 실패")
+                                } else restored
                                 drawSlowMotionOutputFrame(
-                                    bitmap = upscaled,
+                                    bitmap = outputFrame,
                                     sourceTimeUs = ptsUs,
                                     startUs = startUs,
                                     speed = 1f,
@@ -302,7 +311,8 @@ internal class VideoSegmentEncoder(
                                     texelX = outputTexelX,
                                     texelY = outputTexelY,
                                 )
-                                upscaled.recycle()
+                                if (outputFrame !== restored) outputFrame.recycle()
+                                restored.recycle()
                             } else {
                                 val rollRadians = Math.toRadians(rollAt(ptsUs).toDouble()).toFloat()
                                 val fillZoom = filter.fillZoom(rollRadians, frameAspect)
@@ -326,7 +336,7 @@ internal class VideoSegmentEncoder(
                         } else {
                             // Read an untone-mapped source frame from the GL surface, then generate
                             // temporal midpoints with the installed two-frame local AI model.
-                            val sourceFrame = readSourceFrame(
+                            val rawSourceFrame = readSourceFrame(
                                 shader = shader,
                                 textureId = outputSurface.textureId,
                                 texMatrix = texMatrix,
@@ -336,6 +346,10 @@ internal class VideoSegmentEncoder(
                                 texelWidth = sourceTexelX,
                                 texelHeight = sourceTexelY,
                             )
+                            val sourceFrame = frameDeblurrer?.invoke(rawSourceFrame)
+                                ?: if (frameDeblurrer == null) rawSourceFrame
+                                else throw IllegalStateException("AI 슬로모션 원본 프레임 DEBLUR 실패")
+                            if (sourceFrame !== rawSourceFrame) rawSourceFrame.recycle()
                             val previous = previousSourceFrame
                             if (previous == null) {
                                 drawSlowMotionOutputFrame(
@@ -370,8 +384,11 @@ internal class VideoSegmentEncoder(
                                     val fraction = intermediateFractions[index]
                                     val sampleTimeUs = previousSourceTimeUs + (sourceSpanUs * fraction).toLong()
                                     val frame = intermediateFrames[index]
+                                    val restoredFrame = frameDeblurrer?.invoke(frame)
+                                        ?: if (frameDeblurrer == null) frame
+                                        else throw IllegalStateException("AI 보간 프레임 DEBLUR 실패")
                                     drawSlowMotionOutputFrame(
-                                        bitmap = frame,
+                                        bitmap = restoredFrame,
                                         sourceTimeUs = sampleTimeUs,
                                         startUs = startUs,
                                         speed = slowMotionSpeed,
@@ -384,6 +401,7 @@ internal class VideoSegmentEncoder(
                                         texelY = outputTexelY,
                                     )
                                     ++frames
+                                    if (restoredFrame !== frame) restoredFrame.recycle()
                                     frame.recycle()
                                 }
                                 drawSlowMotionOutputFrame(
