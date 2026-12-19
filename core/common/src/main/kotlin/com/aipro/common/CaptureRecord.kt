@@ -49,4 +49,8 @@ data class CaptureRecord(
     val croppedToRatio: Boolean? = null,
     val processingStatus: String = ProcessingStatus.ORIGINAL_ONLY.name,
     val processingError: String? = null,
+    /** Video mastering metadata; defaults keep older sidecar JSON backward compatible. */
+    val videoCodec: String? = null,
+    val dynamicRangeProfile: String = "SDR",
+    val flatLogStyle: Boolean = false,
 )
