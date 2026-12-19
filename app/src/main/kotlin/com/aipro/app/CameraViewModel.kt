@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.os.Build
 import com.aipro.camera.discovery.CameraCapabilities
+import com.aipro.camera.discovery.SizeInfo
 import com.aipro.camera.discovery.CameraDescriptor
 import com.aipro.camera.discovery.CapabilityProbe
 import com.aipro.camera.engine.CameraController
@@ -101,6 +102,7 @@ data class CameraUiState(
     val thermalLabel: String = "정상",
     val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     val supportedRatios: List<AspectRatioOption> = AspectRatioOption.entries,
+    val videoResolution: SizeInfo? = null,
     val showRatioSheet: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val flashAvailable: Boolean = false,
@@ -185,6 +187,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             flashAvailable = active.capabilities.flashAvailable,
                             // Video can only use ratios the encoder really supports (no cropping).
                             supportedRatios = controller.supportedRatios(video = active.mode == CaptureMode.VIDEO),
+                            videoResolution = controller.selectedVideoResolution(),
                         )
                     }
                     ensureGeometry()
@@ -494,6 +497,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
     }
+
+    fun setVideoResolution(size: SizeInfo) {
+        if (_ui.value.recordingStartedAt != null) return
+        if (!controller.setVideoResolution(size)) return
+        _ui.update { it.copy(videoResolution = controller.selectedVideoResolution(), message = "동영상 해상도 ${size.width}×${size.height}") }
+    }
+
+    fun videoResolutionOptions(): List<SizeInfo> = controller.videoResolutionOptions()
 
     fun setRatioSheetVisible(visible: Boolean) = _ui.update { it.copy(showRatioSheet = visible) }
 
